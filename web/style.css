@@ -231,3 +231,54 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
   .print-blank .bracket-pick[data-feed] > * { visibility:hidden }
   .print-blank .bracket-pick { color:black; background:white; box-shadow:none }
 }
+
+/* The printable route uses its own document layout. */
+.print-document > header, .print-document > footer { display:none }
+.print-document main { width:min(100% - 1rem,8.5in); margin:0 auto }
+.paper-toolbar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.75rem; padding:.9rem .2rem }
+.paper-sheet { box-sizing:border-box; background:#fff; color:#111; padding:.52in; font:11pt/1.15 "Times New Roman",Times,serif }
+.paper-identification { display:grid; grid-template-columns:1fr 1fr; gap:.1in .25in }
+.paper-field { display:flex; align-items:baseline; gap:.1in; min-width:0; text-transform:uppercase }
+.paper-fill { display:inline-block; border-bottom:1px solid #999; flex:1; min-width:0; min-height:1em; text-transform:none; overflow-wrap:anywhere }
+.paper-payments { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:.08in .14in; margin-top:.13in }
+.paper-payments > span:first-child { text-transform:uppercase }
+.paper-checkbox { display:inline-grid; place-items:center; vertical-align:baseline; border:1px solid; height:9pt; width:9pt; font-size:8pt; line-height:1 }
+.paper-other { display:inline-block; min-width:1in }
+.paper-section { margin-top:.12in; text-align:center }
+.paper-instructions { margin:0 0 .13in; break-after:avoid }
+.paper-section h2 { font:bold 14pt/1.1 "Times New Roman",Times,serif; text-decoration:underline; margin:0 0 .06in; break-after:avoid }
+.paper-instructions ol { text-align:left; width:fit-content; margin:.06in auto 0; padding-left:.2in }
+.paper-game { margin:.075in 0; break-inside:avoid }
+.paper-game h3 { margin:0 0 .025in; font:bold 11.5pt/1.13 "Times New Roman",Times,serif }
+.paper-game-meta { font-size:8.5pt; margin:0 0 .025in }
+.paper-matchup { display:grid; grid-template-columns:minmax(0,1fr) .3in minmax(0,1fr); gap:.06in; align-items:start }
+.paper-matchup.paper-has-total { grid-template-columns:minmax(0,1fr) .3in minmax(0,1fr) .85in }
+.paper-versus { align-self:center }
+.paper-team { overflow-wrap:anywhere }
+.paper-team p { font-style:italic; font-size:10pt; margin-top:.02in }
+.paper-away { color:#8e261a }
+.paper-home { color:#205e3c }
+.paper-marked { text-decoration:underline; font-weight:bold }
+.paper-total { align-self:center; font-size:10pt }
+.paper-total > div { display:flex; justify-content:space-around; gap:.04in; margin-top:.045in; font-weight:bold }
+.paper-sheet .bracket-scroll { text-align:left; padding-bottom:0 }
+.paper-sheet .bracket-grid { --round-width:1.63in; --round-gap:.18in; --slot-height:.21in; margin-inline:auto; padding-bottom:.42in }
+.paper-sheet .bracket-round { font:bold 10pt/1.1 "Times New Roman",Times,serif }
+.paper-sheet .bracket-matchup { border:0; border-radius:0; background:transparent; grid-template-rows:1fr 1fr auto }
+.paper-bracket-time { font-size:7.5pt; margin:.025in .05in 0 }
+.paper-bracket-slot { font-size:8.5pt; padding:.025in .05in; overflow-wrap:anywhere; border-bottom:1px solid #555; background:#fff }
+.paper-write-in { color:#555; font-style:italic }
+.paper-tiebreak { break-inside:avoid }
+.paper-tiebreak .paper-identification { margin-top:.08in }
+@media screen and (max-width:760px) {
+  .paper-sheet { padding:.2in }
+  .paper-matchup.paper-has-total { grid-template-columns:minmax(0,1fr) .24in minmax(0,1fr) }
+  .paper-total { grid-column:1/-1; justify-self:center; min-width:1.2in }
+}
+@media print {
+  .print-document { background:#fff; print-color-adjust:exact; -webkit-print-color-adjust:exact }
+  .print-document main { width:auto }
+  .paper-sheet { padding:0 }
+  .paper-sheet .bracket-scroll { overflow:visible }
+  .paper-sheet .bracket-grid { break-inside:avoid }
+}

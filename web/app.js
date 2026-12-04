@@ -1,6 +1,8 @@
 const main = document.querySelector('#main');
 const status = document.querySelector('#status');
 const path = location.pathname;
+const printRoute=path==='/sheets/print';
+const printParams=printRoute?new URLSearchParams(location.search):null;
 const sections = ['Money Line', 'Over/Under', 'Spreads', 'College Football Playoffs'];
 const playoffSection=sections[3];
 const eastern = new Intl.DateTimeFormat('en-US', {
@@ -18,7 +20,7 @@ const field = (label, name, type='text', attributes='') =>
 let state, registering = false, busy = false;
 
 async function refresh() {
-  const id = localStorage.getItem('activeSheet') || '';
+  const id = printParams?.get('sheet') || localStorage.getItem('activeSheet') || '';
   const response = await fetch('/api/state?sheet='+encodeURIComponent(id));
   if (!response.ok) throw Error('Could not load the bowl board. Refresh to retry.');
   state = await response.json();
@@ -302,8 +304,8 @@ function sheetsPage(){
   const count=games.length+games.filter(game=>game.total_line!==null).length;
   const saved=picks.length+totals.length;
   const title=sheet?esc(sheet.name):'My pick sheets';
-  const print='<div class="tools noprint"><button class="secondary" data-action="print-blank">Print blank sheet</button>'+
-    (sheet?'<button class="secondary" data-action="print">Print saved sheet</button>':'')+'</div>';
+  const print='<div class="tools noprint"><a class="button secondary" target="_blank" rel="noopener" href="/sheets/print">Print blank sheet</a>'+
+    (sheet?'<a class="button secondary" target="_blank" rel="noopener" href="/sheets/print?sheet='+encodeURIComponent(sheet.id)+'">Print saved sheet</a>':'')+'</div>';
   return '<section class="sheet-masthead noprint"><div><span class="eyebrow">My pick sheets</span><h1>'+title+'</h1>'+
     (sheet?'<p>'+saved+' of '+count+' picks saved</p>':'<p>Create a sheet to start picking.</p>')+'</div>'+print+'</section>'+
     '<section class="panel sheet-setup noprint"><h2>'+(sheet?'Sheet & payment':'Create your sheet')+'</h2>'+setup+'</section>'+
@@ -314,7 +316,7 @@ function sheetsPage(){
     '<dialog id="bracket-team-info"><div class="team-dialog-body"></div><form method="dialog"><button>Close</button></form></dialog>';
 }
 
-function playoffBracket(interactive){
+function playoffBracket(interactive,paper=null){
   const games=state.games.filter(game=>game.section===playoffSection);
   if(!games.length)return '';
   const byId=new Map(games.map(game=>[game.id,game]));
@@ -324,7 +326,7 @@ function playoffBracket(interactive){
       if(!game[side+'_source']&&game[side])teams.set(game[side],{game,side});
     }
   }
-  const saved=new Map(state.picks.map(pick=>[pick.game,pick]));
+  const saved=new Map((paper==='blank'?[]:state.picks).map(pick=>[pick.game,pick]));
   const positions=new Map();
   const sources=game=>[game.away_source,game.home_source].filter(id=>byId.has(id));
   const feederIds=new Set(games.flatMap(sources));
@@ -348,7 +350,9 @@ function playoffBracket(interactive){
     const picks=['away','home'].map(side=>{
       const feeder=game[side+'_source'];
       const slot=state.slots[game.id][side];
-      const name=feeder?(saved.get(feeder)?.team||slot.actual):game[side];
+      const name=feeder?(saved.get(feeder)?.team||(paper==='blank'?null:slot.actual)):game[side];
+      if(paper&&!name)return '<div class="paper-bracket-slot paper-write-in">'+
+        esc(byId.get(feeder)?.bowl?'Winner advances':'')+'</div>';
       if(!name)return '<div class="bracket-tbd">Winner of '+esc(byId.get(feeder)?.bowl||'previous game')+'</div>';
       const profile=teams.get(name);
       const metadata=profile?.game||game;
@@ -357,6 +361,8 @@ function playoffBracket(interactive){
       const record=metadata[key+'_record'];
       const pick=saved.get(game.id);
       const selected=pick?.team?pick.team===name:pick?.side===side;
+      if(paper)return '<div class="paper-bracket-slot'+(selected?' paper-marked':'')+'">'+
+        (selected?'<span aria-hidden="true">✓ </span>':'')+esc(sheetTeamLabel(metadata,key,name))+'</div>';
       const disabled=!interactive||game.kickoff<=Date.now()||game.winner||!slot.viable.includes(name);
       return '<div class="bracket-team"><button class="bracket-pick '+(selected?'chosen':'secondary')+'" aria-pressed="'+
         Boolean(selected)+'" data-game="'+esc(game.id)+'" data-side="'+side+'" data-team="'+esc(name)+'" '+(feeder?'data-feed ':'')+
@@ -365,7 +371,8 @@ function playoffBracket(interactive){
         '<button class="team-info secondary noprint" type="button" data-info-game="'+esc(metadata.id)+'" data-info-side="'+key+
         '" aria-label="About '+esc(name)+'" title="Team information">ⓘ</button></div>';
     }).join('');
-    return '<article class="bracket-matchup" aria-label="'+esc(game.bowl)+'" data-column="'+(column+1)+'" data-row="'+(row+2)+'">'+picks+'</article>';
+    const kickoff=paper?'<small class="paper-bracket-time">'+esc(eastern.format(game.kickoff))+'</small>':'';
+    return '<article class="bracket-matchup" aria-label="'+esc(game.bowl)+'" data-column="'+(column+1)+'" data-row="'+(row+2)+'">'+picks+kickoff+'</article>';
   }).join('');
   const connectors=games.flatMap(game=>{
     const target=positions.get(game.id);
@@ -375,9 +382,76 @@ function playoffBracket(interactive){
         (source.row+2)+'" data-columns="'+(target.column-source.column)+'" data-delta="'+(target.row-source.row)+'"></div>';
     });
   }).join('');
+  const bracket='<div class="bracket-scroll" tabindex="0" aria-label="Playoff bracket, scroll to see later rounds"><div class="bracket-grid" data-columns="'+
+    columnCount+'">'+headings+connectors+cards+'</div></div>';
+  if(paper)return '<section class="paper-section"><h2>College Football Playoff Bracket</h2>'+
+    '<p class="paper-instructions">Circle your first-round winners and write in the teams that advance. Each correct pick is worth 2 points.</p>'+bracket+'</section>';
   return panel('College Football Playoff','<p class="bracket-help">Pick a winner to advance them. Changing an earlier winner clears affected later picks that are still open.</p>'+
-    '<div class="bracket-scroll" tabindex="0" aria-label="Playoff bracket, scroll to see later rounds"><div class="bracket-grid" data-columns="'+
-    columnCount+'">'+headings+connectors+cards+'</div></div>');
+    bracket);
+}
+
+function paperMatchup(game,saved,teamPicks,totalPicks){
+  const lineNumber=value=>value>0?'+'+value:String(value);
+  function team(side){
+    const spread=game.home_spread;
+    const line=spread!=null?(side==='home'?spread:-spread):game[side+'_moneyline'];
+    const picked=saved&&teamPicks.get(game.id)===side;
+    return '<div class="paper-team paper-'+side+'"><strong'+(picked?' class="paper-marked"':'')+'>'+
+      (picked?'✓ ':'')+esc(sheetTeamLabel(game,side,game[side]))+(line==null?'':' '+esc(lineNumber(line)))+'</strong>'+
+      (game[side+'_fact']?'<p>'+esc(game[side+'_fact'])+'</p>':'')+'</div>';
+  }
+  const total=game.total_line;
+  const totalOptions=['under','over'].map(side=>{
+    const picked=saved&&totalPicks.get(game.id)===side;
+    return '<span'+(picked?' class="paper-marked"':'')+'>'+(picked?'✓ ':'')+(side==='under'?'Under':'Over')+'</span>';
+  }).join('');
+  const shared=[game.location,game.watch_on?'Watch on '+game.watch_on:''].filter(Boolean);
+  return '<article class="paper-game"><h3>'+esc(game.bowl)+' ('+esc(eastern.format(game.kickoff))+')</h3>'+
+    (shared.length?'<p class="paper-game-meta">'+shared.map(esc).join(' · ')+'</p>':'')+
+    '<div class="paper-matchup'+(total!=null?' paper-has-total':'')+'">'+team('away')+
+    '<strong class="paper-versus">vs.</strong>'+team('home')+
+    (total!=null?'<div class="paper-total"><strong>'+esc(total)+' Points</strong><div>'+totalOptions+'</div></div>':'')+
+    '</div></article>';
+}
+
+function printableSheet(){
+  const requested=printParams.get('sheet');
+  const saved=requested!==null;
+  const sheet=saved&&state.sheet?.id===requested?state.sheet:null;
+  if(saved&&!sheet)return '<p>Saved sheet unavailable. Sign in as its owner and open it again from My Pick Sheets.</p>';
+  const identity=(label,value)=>'<div class="paper-field"><span>'+label+'</span><span class="paper-fill">'+esc(value)+'</span></div>';
+  const payments=paymentOptions.map(([key,label])=>'<span><span class="paper-checkbox" aria-hidden="true">'+
+    (sheet?.payment_method===key?'✓':'')+'</span> '+esc(key==='fun'?'Not Paying':label)+
+    (key==='other'?': <span class="paper-fill paper-other">'+esc(sheet?.payment_other)+'</span>':'')+'</span>').join('');
+  const teamPicks=new Map(state.picks.map(pick=>[pick.game,pick.side]));
+  const totalPicks=new Map(state.totals.map(pick=>[pick.game,pick.side]));
+  const groups=new Map(sections.filter(section=>section!==playoffSection).map(section=>[section,[]]));
+  for(const game of state.games){
+    if(game.section===playoffSection)continue;
+    if(!groups.has(game.section))groups.set(game.section,[]);
+    groups.get(game.section).push(game);
+  }
+  const instructions={
+    'Money Line':'<p>Circle your pick to win each game. Each correct pick is worth 2 points.</p>',
+    'Over/Under':'<p>Make <strong>both</strong> picks for each game.</p><ol><li>Circle the team you think will win (2 points).</li>'+
+      '<li>Circle Under or Over for the combined score (1 point).</li></ol>',
+    'Spreads':'<p>Circle the team you think will cover the spread. Each correct pick is worth 2 points.</p>'
+  };
+  const bowls=[...groups].filter(([,games])=>games.length).map(([section,games])=>
+    '<section class="paper-section"><div class="paper-instructions"><h2>'+esc(section)+'</h2>'+
+    (instructions[section]||instructions['Money Line'])+'</div>'+
+    games.map(game=>paperMatchup(game,saved,teamPicks,totalPicks)).join('')+'</section>').join('');
+  const guess=saved?state.guess:null;
+  const tiebreak=state.games.some(game=>game.championship)?'<section class="paper-section paper-tiebreak"><h2>Tie Breaker</h2>'+
+    '<p>Predict the final score of the national championship.</p><div class="paper-identification">'+
+    identity('Winner:',guess?.winning)+identity('Loser:',guess?.losing)+'</div></section>':'';
+  return '<div class="paper-toolbar noprint"><a href="/sheets">Back to My Pick Sheets</a>'+
+    '<button type="button" data-action="print-paper">Print / Save as PDF</button></div>'+
+    '<article class="paper-sheet" aria-label="'+(saved?'Saved pick sheet':'Blank pick sheet')+'">'+
+    '<div class="paper-identification">'+identity('Sheet name:',sheet?.name)+identity('Sheet owner:',sheet?state.user.name:'')+
+    identity('Email:','')+'</div><div class="paper-payments"><span>Paying via:</span>'+payments+'</div>'+
+    bowls+playoffBracket(false,saved?'saved':'blank')+tiebreak+
+    (!state.games.length?'<p>No games are on the schedule yet.</p>':'')+'</article>';
 }
 
 function positionBracket(){
@@ -456,6 +530,13 @@ function home() {
 
 function render() {
   const user = state.user;
+  if(printRoute){
+    document.body.classList.add('print-document');
+    document.title=printParams.has('sheet')?'Saved Pick Sheet':'Blank Pick Sheet';
+    main.innerHTML=printableSheet();
+    positionBracket();
+    return;
+  }
   document.querySelector('#account').innerHTML = user
     ? esc(user.name)+' <button class="quiet" data-action="logout">Sign out</button>' : link('/login','Sign in');
   document.querySelectorAll('nav a').forEach(anchor=>{
@@ -557,10 +638,7 @@ document.addEventListener('click',event=>{
     }
     numberDrafts();
   }
-  if(['print','print-blank'].includes(button.dataset.action)){
-    document.body.classList.toggle('print-blank',button.dataset.action==='print-blank');
-    window.print();
-  }
+  if(button.dataset.action==='print-paper')window.print();
 });
 function syncTeamNames(form){
   for(const [side,fallback] of [['away','Away'],['home','Home']]){
@@ -782,6 +860,5 @@ if(path==='/admin'||path==='/admin/bracket'){
   const observer=new MutationObserver(()=>document.querySelectorAll('#game-drafts form').forEach(syncDraft));
   observer.observe(main,{childList:true,subtree:true});
 }
-window.addEventListener('afterprint',()=>document.body.classList.remove('print-blank'));
 document.querySelector('footer').innerHTML+=' · <a href="/admin">Commissioner</a>';
 refresh().catch(error=>main.textContent=error.message);
