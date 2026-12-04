@@ -287,3 +287,16 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
   .paper-sheet .bracket-scroll { overflow:visible }
   .paper-sheet .bracket-grid { break-inside:avoid }
 }
+
+.sheet-deadline { background:#fff1cc; border:1px solid #c18b22; border-left:5px solid #98671c; color:#432d0c; padding:.85rem 1rem; margin:1rem 0; border-radius:5px }
+.sheet-deadline p { margin-top:.15rem }
+.sheet-card-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap:.65rem; margin-top:.85rem }
+.sheet-select { display:grid; gap:.25rem; text-align:left; border-color:var(--rule); padding:.8rem }
+.sheet-select[aria-pressed="true"] { border-color:var(--pine); box-shadow:inset 4px 0 var(--pine); background:#e8f1eb }
+.pick-warning { color:#74400a; font-weight:650; font-size:.85rem }
+.sheet-matchup-header .pick-warning { background:#fff1cc; padding:.12rem .38rem; border-radius:3px }
+.bracket-missing { outline:2px solid #b67b21; outline-offset:1px }
+.sheet-dialog { color:var(--ink); width:min(32rem,calc(100vw - 2rem)); padding:1.3rem; border:1px solid var(--rule); border-radius:7px }
+.sheet-dialog::backdrop { background:#102d2877 }
+.sheet-dialog [data-payment-readonly] { display:grid; gap:.7rem; margin-top:.75rem; border:0; padding:0 }
+.sheet-dialog [data-dialog-status]:not(:empty) { margin-top:.65rem }

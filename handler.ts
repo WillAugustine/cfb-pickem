@@ -144,7 +144,11 @@ export default {async fetch(request:Request,env:Env){
   }
   if(request.method==='GET' && path==='/api/state'){
     const games=(await query('SELECT * FROM games ORDER BY kickoff,id').all()).results;
-    const sheets=user?(await query('SELECT id,name,payment_method,payment_other,estimated_mail_date FROM sheets WHERE uid=? ORDER BY name,id',user.id).all()).results:[];
+    const sheets=user?(await query(`SELECT s.*,
+      (SELECT COUNT(*) FROM sheet_picks p JOIN games g ON g.id=p.game WHERE p.sheet=s.id) +
+      (SELECT COUNT(*) FROM total_picks p JOIN games g ON g.id=p.game WHERE p.sheet=s.id AND g.total_line IS NOT NULL) AS picks_saved,
+      EXISTS(SELECT 1 FROM score_guesses q JOIN games g ON g.id=q.game WHERE q.sheet=s.id AND g.championship=1) AS has_tiebreaker
+      FROM sheets s WHERE uid=? ORDER BY name,id`,user.id).all()).results:[];
     const sheet=sheets.find(entry=>entry.id===url.searchParams.get('sheet'))||sheets[0];
     const picks=sheet?(await query('SELECT game,side,team FROM sheet_picks WHERE sheet=?',sheet.id).all()).results:[];
     const totals=sheet?(await query('SELECT game,side FROM total_picks WHERE sheet=?',sheet.id).all()).results:[];
@@ -160,7 +164,7 @@ export default {async fetch(request:Request,env:Env){
     LEFT JOIN games final ON final.id=guess.game AND final.championship=1`).all()).results:[];
     const slots=bracketSlots(games);
     const payment=user?{venmo:'@WillAugustine64',last4:env.PAYMENT_VENMO_LAST4||'',address:env.PAYMENT_MAIL_ADDRESS||''}:null;
-    return json({user,sheets,sheet,games,picks,totals,guess,payment,slots:Object.fromEntries(slots),ranks:rankSheets(games,rows,slots),now})
+    return json({user,sheets,sheet,games,picks,totals,guess,payment,sheetDeadline:games[0]?.kickoff??null,slots:Object.fromEntries(slots),ranks:rankSheets(games,rows,slots),now})
   }
   if(request.method!=='POST')return json({error:'Unknown endpoint'},404);
   if(request.headers.get('Origin')!==url.origin || !request.headers.get('content-type')?.startsWith('application/json'))fail('Request origin rejected',403);
@@ -190,6 +194,10 @@ export default {async fetch(request:Request,env:Env){
     if(!env.ADMIN_SETUP_KEY||env.ADMIN_SETUP_KEY.length<24||b.key!==env.ADMIN_SETUP_KEY)fail('Admin key rejected.',403);
     await query('UPDATE users SET admin=1 WHERE id=?',user.id).run();return json({ok:true})
   }
+  const sheetOpen='NOT EXISTS (SELECT 1 FROM games WHERE kickoff<=?)';
+  if(['/api/sheet','/api/sheet-payment','/api/pick','/api/tiebreaker'].includes(path)
+    && await query('SELECT 1 FROM games WHERE kickoff<=? LIMIT 1',Date.now()).first())
+    fail('All sheets locked at the first kickoff.',409);
   if(path==='/api/sheet'||path==='/api/sheet-payment'){
     const method=b.paymentMethod;
     if(!['fun','venmo','check','cash','other'].includes(method))fail('Select a payment method.');
@@ -202,15 +210,16 @@ export default {async fetch(request:Request,env:Env){
       if(!Number.isFinite(timestamp)||new Date(timestamp).toISOString().slice(0,10)!==date)fail('Enter a valid estimated mail date.');
     }
     if(path==='/api/sheet-payment'){
-      const result=await query('UPDATE sheets SET payment_method=?,payment_other=?,estimated_mail_date=? WHERE id=? AND uid=?',
-        method,other,date,clean(b.sheet),user.id).run();
-      if(!result.meta.changes)fail('Sheet not found.',404);
+      const result=await query(`UPDATE sheets SET payment_method=?,payment_other=?,estimated_mail_date=? WHERE id=? AND uid=? AND ${sheetOpen}`,
+        method,other,date,clean(b.sheet),user.id,Date.now()).run();
+      if(!result.meta.changes)fail('The sheet is locked or unavailable.',409);
       return json({ok:true});
     }
     if(!name)fail('Enter a sheet name of up to 40 characters.');
     const id=random();
-    await query('INSERT INTO sheets (id,uid,name,payment_method,payment_other,estimated_mail_date) VALUES(?,?,?,?,?,?)',
-      id,user.id,name,method,other,date).run();
+    const created=await query(`INSERT INTO sheets (id,uid,name,payment_method,payment_other,estimated_mail_date)
+      SELECT ?,?,?,?,?,? WHERE ${sheetOpen}`,id,user.id,name,method,other,date,Date.now()).run();
+    if(!created.meta.changes)fail('All sheets locked at the first kickoff.',409);
     return json({sheet:id});
   }
   if(path==='/api/pick'){
@@ -222,7 +231,7 @@ export default {async fetch(request:Request,env:Env){
       if(!['over','under'].includes(b.side))fail('Choose over or under.');
       const saved=await query(`INSERT INTO total_picks (sheet,game,side)
         SELECT s.id,g.id,? FROM sheets s JOIN games g ON g.id=?
-        WHERE s.id=? AND s.uid=? AND g.kickoff>? AND g.winner IS NULL AND g.total_line IS NOT NULL
+        WHERE s.id=? AND s.uid=? AND ${sheetOpen} AND g.winner IS NULL AND g.total_line IS NOT NULL
         ON CONFLICT(sheet,game) DO UPDATE SET side=excluded.side`,b.side,gameId,sheetId,user.id,Date.now()).run();
       if(!saved.meta.changes)fail('This total is locked or unavailable.',409);
       return json({ok:true});
@@ -247,7 +256,7 @@ export default {async fetch(request:Request,env:Env){
     const timestamp=Date.now();
     const save=query(`INSERT INTO sheet_picks (sheet,game,side,team)
       SELECT s.id,g.id,?,? FROM sheets s JOIN games g ON g.id=?
-      WHERE s.id=? AND s.uid=? AND g.kickoff>? AND g.winner IS NULL
+      WHERE s.id=? AND s.uid=? AND ${sheetOpen} AND g.winner IS NULL
       ON CONFLICT(sheet,game) DO UPDATE SET side=excluded.side,team=excluded.team`,
       side,team,gameId,sheetId,user.id,timestamp);
     let saved;
@@ -256,10 +265,10 @@ export default {async fetch(request:Request,env:Env){
         SELECT id FROM games WHERE away_source=? OR home_source=?
         UNION SELECT g.id FROM games g JOIN downstream d ON g.away_source=d.id OR g.home_source=d.id
       ) DELETE FROM sheet_picks
-      WHERE sheet=? AND game IN (SELECT g.id FROM games g JOIN downstream d ON g.id=d.id WHERE g.kickoff>? AND g.winner IS NULL)
+      WHERE sheet=? AND ${sheetOpen} AND game IN (SELECT g.id FROM games g JOIN downstream d ON g.id=d.id WHERE g.winner IS NULL)
         AND team=(SELECT p.team FROM sheet_picks p JOIN games g ON g.id=p.game
-          WHERE p.sheet=? AND p.game=? AND g.kickoff>? AND g.winner IS NULL AND p.team<>?)`,
-        gameId,gameId,sheetId,timestamp,sheetId,gameId,timestamp,team);
+          WHERE p.sheet=? AND p.game=? AND g.winner IS NULL AND p.team<>?)`,
+        gameId,gameId,sheetId,timestamp,sheetId,gameId,team);
       [,saved]=await env.DB.batch([clear,save]);
     }else saved=await save.run();
     if(!saved.meta.changes)fail('This game is locked or the sheet is unavailable.',409);
@@ -269,7 +278,7 @@ export default {async fetch(request:Request,env:Env){
     if(!validScore(b.winning)||!validScore(b.losing)||b.winning<=b.losing)fail('Enter a winning score higher than the losing score.');
     const saved=await query(`INSERT INTO score_guesses (sheet,game,winning,losing)
       SELECT s.id,g.id,?,? FROM sheets s CROSS JOIN games g
-      WHERE s.id=? AND s.uid=? AND g.championship=1 AND g.kickoff>? AND g.winner IS NULL
+      WHERE s.id=? AND s.uid=? AND g.championship=1 AND ${sheetOpen} AND g.winner IS NULL
       ON CONFLICT(sheet) DO UPDATE SET game=excluded.game,winning=excluded.winning,losing=excluded.losing`,
       b.winning,b.losing,clean(b.sheet),user.id,Date.now()).run();
     if(!saved.meta.changes)fail('The tiebreaker is locked or unavailable.',409);

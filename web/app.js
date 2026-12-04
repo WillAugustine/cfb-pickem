@@ -18,6 +18,8 @@ const form = (op, fields, label) => '<form data-op="'+op+'">'+fields+'<button>'+
 const field = (label, name, type='text', attributes='') =>
   '<label>'+label+'<input name="'+name+'" type="'+type+'" required '+attributes+'></label>';
 let state, registering = false, busy = false;
+let sheetLockTimer;
+const sheetsLocked=()=>state.sheetDeadline!=null&&Date.now()>=state.sheetDeadline;
 
 async function refresh() {
   const id = printParams?.get('sheet') || localStorage.getItem('activeSheet') || '';
@@ -38,7 +40,7 @@ function sheetTeamLabel(game,side,name){
 
 function matchup(game, interactive, showPicks=interactive, sheetView=false) {
   const pick = showPicks ? state.picks.find(entry => entry.game === game.id) : null;
-  const locked = game.kickoff <= Date.now() || game.winner;
+  const locked = sheetsLocked() || game.winner;
   const teams = ['away','home'].map(side => {
     const slot = state.slots[game.id][side];
     const source = state.games.find(entry=>entry.id===game[side+'_source']);
@@ -72,10 +74,12 @@ function matchup(game, interactive, showPicks=interactive, sheetView=false) {
       (!interactive||locked?'disabled':'')+'>'+(side==='over'?'Over':'Under')+'</button>').join('')+'</div></div>';
   if(sheetView){
     const shared=[game.location,game.watch_on?'Watch on '+game.watch_on:''].filter(Boolean);
+    const missing=state.sheet?[!pick?'Team pick missing':'',game.total_line!=null&&!totalPick?'Total pick missing':''].filter(Boolean):[];
     return '<article class="game sheet-matchup"><div class="sheet-matchup-header"><h4>'+esc(game.bowl)+
       ' <span>('+esc(eastern.format(game.kickoff))+')</span></h4>'+
       (shared.length?'<small>'+shared.map(esc).join(' · ')+'</small>':'')+
-      (locked?'<span class="tag noprint">'+(game.winner?'Final':'Locked')+'</span>':'')+'</div>'+
+      (missing.length?'<span class="pick-warning noprint">'+missing.join(' · ')+'</span>':'')+
+      (game.winner?'<span class="tag noprint">Final</span>':'')+'</div>'+
       '<div class="choices sheet-matchup-choices'+(total?' has-total':'')+'">'+
       teams+
       total+'</div></article>';
@@ -245,7 +249,7 @@ function tiebreaker(sheet) {
     ' &nbsp; Loser: '+esc(guess?.losing??'_____')+'</p><p class="printonly blank-score">Winner: _____ &nbsp; Loser: _____</p>';
   const fields=field('Winning score','winning','number','min="0" max="500" value="'+esc(guess?.winning)+'"')+
     field('Losing score','losing','number','min="0" max="500" value="'+esc(guess?.losing)+'"');
-  const control=sheet && final.kickoff>Date.now() && !final.winner
+  const control=sheet?.payment_method && !sheetsLocked() && !final.winner
     ? form('tiebreaker',fields,'Save score guess')
     : '<p>'+(guess?'Your guess: '+guess.winning+'–'+guess.losing:'No score guess saved.')+'</p>';
   return panel('Championship tiebreaker','<p>Guess the final score. Closest combined error wins a points tie.</p>'+
@@ -291,28 +295,47 @@ function nextSheetName(name,sheets){
 }
 
 function sheetsPage(){
-  const {sheet,sheets,user,games,picks,totals}=state;
-  const options=sheets.map(entry=>'<option value="'+esc(entry.id)+'" '+(entry.id===sheet?.id?'selected':'')+'>'+
-    esc(entry.name)+'</option>').join('');
-  const select=options.length?'<label>Active sheet<select id="sheet">'+options+'</select></label>':'';
-  const create=form('sheet',paymentFields()+field('Sheet name','name','text',
-    'maxlength="40" value="'+esc(nextSheetName(user.name,sheets))+'"'),'Create sheet');
-  const setup=sheet?'<div class="sheet-tools">'+select+'<details><summary>New sheet</summary>'+create+'</details></div>'+
-    '<details class="sheet-payment" open><summary>Payment method'+
-    (sheet.payment_method?' · '+esc(paymentOptions.find(([key])=>key===sheet.payment_method)?.[1]):' · Required')+'</summary>'+
-    form('sheet-payment',paymentFields(sheet),'Save payment method')+'</details>':create;
-  const count=games.length+games.filter(game=>game.total_line!==null).length;
-  const saved=picks.length+totals.length;
+  const {sheet,sheets,user,games,sheetDeadline}=state;
+  const locked=sheetsLocked();
+  const count=games.length+games.filter(game=>game.total_line!=null).length+Number(games.some(game=>game.championship));
+  const savedCount=entry=>entry.picks_saved+entry.has_tiebreaker;
+  const missing=entry=>Math.max(0,count-savedCount(entry));
+  const paymentLabel=entry=>paymentOptions.find(([key])=>key===entry.payment_method)?.[1]||'Payment method required';
+  const sheetCards=sheets.map(entry=>{
+    const remaining=missing(entry);
+    const message=!count?'Schedule pending':remaining?remaining+' pick'+(remaining===1?'':'s')+' missing':'All picks complete';
+    return '<button type="button" class="sheet-select secondary" data-sheet-select="'+esc(entry.id)+'" aria-pressed="'+
+      (entry.id===sheet?.id)+'"><strong>'+esc(entry.name)+'</strong><span class="'+(remaining?'pick-warning':'muted')+'">'+
+      message+'</span><small>'+esc(paymentLabel(entry))+'</small></button>';
+  }).join('');
+  const create=form('sheet',field('Sheet name','name','text',
+    'maxlength="40" value="'+esc(nextSheetName(user.name,sheets))+'"')+paymentFields(),'Create sheet');
+  const payment=sheet?form('sheet-payment',paymentFields(sheet),'Save payment method'):'';
+  const dialog=(id,title,content)=>'<dialog class="sheet-dialog" id="'+id+'" aria-labelledby="'+id+'-title">'+
+    '<div class="row"><h2 id="'+id+'-title">'+title+'</h2><button type="button" class="quiet" data-action="close-sheet-dialog">Close</button></div>'+
+    content+'<p class="pick-warning" data-dialog-status role="alert"></p></dialog>';
   const title=sheet?esc(sheet.name):'My pick sheets';
   const print='<div class="tools noprint"><a class="button secondary" target="_blank" rel="noopener" href="/sheets/print">Print blank sheet</a>'+
     (sheet?'<a class="button secondary" target="_blank" rel="noopener" href="/sheets/print?sheet='+encodeURIComponent(sheet.id)+'">Print saved sheet</a>':'')+'</div>';
-  return '<section class="sheet-masthead noprint"><div><span class="eyebrow">My pick sheets</span><h1>'+title+'</h1>'+
-    (sheet?'<p>'+saved+' of '+count+' picks saved</p>':'<p>Create a sheet to start picking.</p>')+'</div>'+print+'</section>'+
-    '<section class="panel sheet-setup noprint"><h2>'+(sheet?'Sheet & payment':'Create your sheet')+'</h2>'+setup+'</section>'+
+  const banner='<div class="sheet-deadline noprint" role="status"><strong>'+
+    (sheetDeadline==null?'Sheet deadline pending':locked?'All sheets locked at '+esc(eastern.format(sheetDeadline)):
+      'All sheets lock at '+esc(eastern.format(sheetDeadline)))+'</strong><p>'+
+    (sheetDeadline==null?'The first scheduled kickoff sets the deadline for every sheet.':
+      locked?'You can still view and print your picks.':'Finish all your picks before the first kickoff.')+'</p></div>';
+  const manager='<section class="panel sheet-setup noprint"><div class="row"><h2>Your sheets</h2>'+
+    (!locked?'<button type="button" data-action="open-new-sheet">New sheet</button>':'')+'</div>'+
+    (sheetCards?'<div class="sheet-card-list">'+sheetCards+'</div>':'<p class="muted">You haven’t created a sheet yet.</p>')+'</section>';
+  const paymentControl=sheet?'<div class="tools noprint"><span>'+esc(paymentLabel(sheet))+'</span>'+
+    '<button type="button" class="secondary" data-action="open-sheet-payment">'+(locked?'View payment details':'Edit payment')+'</button></div>':'';
+  return banner+manager+
+    '<section class="sheet-masthead noprint"><div><span class="eyebrow">'+(sheet?'Active sheet':'My pick sheets')+'</span><h1>'+title+'</h1>'+
+    (sheet?'<p>'+savedCount(sheet)+' of '+count+' picks saved</p>':'')+'</div>'+print+'</section>'+
+    paymentControl+(!locked?dialog('new-sheet-dialog','New sheet',create):'')+
+    (sheet?dialog('sheet-payment-dialog','Payment for '+esc(sheet.name),locked?'<fieldset data-payment-readonly disabled>'+paymentFields(sheet)+'</fieldset>':payment):'')+
     '<div class="saved-sheet-details printonly"><h1>'+title+'</h1><p>Sheet owner: '+esc(user.name)+'</p></div>'+
     '<div class="blank-sheet-details printonly"><h1>Blank pick sheet</h1><p>Sheet name: ____________________ &nbsp; Sheet owner: ____________________</p></div>'+
-    panel('Bowl picks',schedule(Boolean(sheet?.payment_method),true))+
-    playoffBracket(Boolean(sheet?.payment_method))+tiebreaker(sheet)+
+    panel('Bowl picks',schedule(Boolean(sheet?.payment_method)&&!locked,true))+
+    playoffBracket(Boolean(sheet?.payment_method)&&!locked)+tiebreaker(sheet)+
     '<dialog id="bracket-team-info"><div class="team-dialog-body"></div><form method="dialog"><button>Close</button></form></dialog>';
 }
 
@@ -378,7 +401,7 @@ function playoffBracket(interactive,paper=null){
       const record=metadata[key+'_record'];
       const pick=saved.get(game.id);
       const selected=pick?.team?pick.team===name:pick?.side===side;
-      const disabled=!interactive||game.kickoff<=Date.now()||game.winner||!slot.viable.includes(name);
+      const disabled=!interactive||sheetsLocked()||game.winner||!slot.viable.includes(name);
       return '<div class="bracket-team"><button class="bracket-pick '+(selected?'chosen':'secondary')+'" aria-pressed="'+
         Boolean(selected)+'" data-game="'+esc(game.id)+'" data-side="'+side+'" data-team="'+esc(name)+'" '+(feeder?'data-feed ':'')+
         (disabled?'disabled':'')+'><span>'+(rank?'#'+esc(rank)+' ':'')+esc(name)+'</span>'+
@@ -386,7 +409,9 @@ function playoffBracket(interactive,paper=null){
         '<button class="team-info secondary noprint" type="button" data-info-game="'+esc(metadata.id)+'" data-info-side="'+key+
         '" aria-label="About '+esc(name)+'" title="Team information">ⓘ</button></div>';
     }).join('');
-    return '<article class="bracket-matchup" aria-label="'+esc(game.bowl)+'" data-column="'+(column+1)+'" data-row="'+(row+2)+'">'+picks+'</article>';
+    const missing=state.sheet&&!saved.has(game.id);
+    return '<article class="bracket-matchup'+(missing?' bracket-missing':'')+'" title="'+esc(game.bowl+(missing?' · Pick missing':''))+
+      '" aria-label="'+esc(game.bowl+(missing?' · Pick missing':''))+'" data-column="'+(column+1)+'" data-row="'+(row+2)+'">'+picks+'</article>';
   }).join('');
   const connectors=games.flatMap(game=>{
     const target=positions.get(game.id);
@@ -400,7 +425,7 @@ function playoffBracket(interactive,paper=null){
     columnCount+'">'+(paper?'':headings+connectors)+cards+'</div></div>';
   if(paper)return '<section class="paper-section"><h2>College Football Playoff Bracket</h2>'+
     '<p class="paper-instructions">Circle your first-round winners and write in the teams that advance. Each correct pick is worth 2 points.</p>'+bracket+'</section>';
-  return panel('College Football Playoff','<p class="bracket-help">Pick a winner to advance them. Changing an earlier winner clears affected later picks that are still open.</p>'+
+  return panel('College Football Playoff','<p class="bracket-help">Pick a winner to advance them. An amber outline marks a missing pick.</p>'+
     bracket);
 }
 
@@ -547,7 +572,7 @@ function home() {
     '<p>Your bowl picks and league standings.</p>'+(state.user?link('/sheets','Open my sheets'):link('/login','Sign in to play'))+
     '</div><aside class="next-game"><span class="eyebrow">Next kickoff</span>'+next+'</aside></section>'+
     '<div class="grid">'+panel('Bowl schedule',schedule(false))+'<aside>'+board()+
-    '<p class="rules">Team picks are worth 2 points. Total picks are worth 1 point. Picks lock at kickoff.</p></aside></div>';
+    '<p class="rules">Team picks are worth 2 points. Total picks are worth 1 point. All sheets lock at the first kickoff.</p></aside></div>';
 }
 
 function render() {
@@ -573,10 +598,13 @@ function render() {
   else {
     const bracketScroll=main.querySelector('.bracket-scroll')?.scrollLeft||0;
     main.innerHTML=sheetsPage();
-    main.querySelectorAll('form[data-op="sheet"],form[data-op="sheet-payment"]').forEach(syncPayment);
+    main.querySelectorAll('form[data-op="sheet"],form[data-op="sheet-payment"],[data-payment-readonly]').forEach(syncPayment);
     positionBracket();
     const bracket=main.querySelector('.bracket-scroll');
     if(bracket)bracket.scrollLeft=bracketScroll;
+    clearTimeout(sheetLockTimer);
+    if(state.sheetDeadline!=null&&!sheetsLocked())
+      sheetLockTimer=setTimeout(render,Math.min(state.sheetDeadline-Date.now()+25,2147483647));
   }
 }
 
@@ -595,6 +623,8 @@ async function mutate(op,body) {
     setTimeout(()=>{if(status.textContent.endsWith('aved.'))status.textContent=''},2500);
   } catch (error) {
     status.textContent=error.message;
+    const dialogStatus=main.querySelector('dialog[open] [data-dialog-status]');
+    if(dialogStatus)dialogStatus.textContent=error.message;
   } finally {
     busy=false;
   }
@@ -636,6 +666,13 @@ document.addEventListener('input',event=>{
 document.addEventListener('click',event=>{
   const button=event.target.closest('button');
   if(!button) return;
+  if(button.dataset.sheetSelect&&!busy){
+    localStorage.setItem('activeSheet',button.dataset.sheetSelect);
+    refresh().catch(error=>status.textContent=error.message);
+  }
+  if(button.dataset.action==='open-new-sheet')main.querySelector('#new-sheet-dialog')?.showModal();
+  if(button.dataset.action==='open-sheet-payment')main.querySelector('#sheet-payment-dialog')?.showModal();
+  if(button.dataset.action==='close-sheet-dialog')button.closest('dialog').close();
   if(button.dataset.infoGame)showTeamInfo(button.dataset.infoGame,button.dataset.infoSide);
   if(button.dataset.game) mutate('pick',{game:button.dataset.game,side:button.dataset.side,team:button.dataset.team,
     kind:button.dataset.kind,sheet:state.sheet?.id});
