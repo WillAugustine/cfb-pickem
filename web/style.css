@@ -170,6 +170,26 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
 [data-payment-for][hidden] { display:none }
 .matchup-section-heading { background:#e8f1eb; border-left:4px solid var(--pine); padding:.7rem .85rem; margin-top:1rem }
 .matchup-section-heading p { margin-top:.2rem }
+.sheet-pick-section .matchup-section-heading { text-align:center; border-left:0; border-bottom:2px solid var(--pine) }
+.sheet-matchup-header { display:grid; justify-items:center; gap:.25rem; text-align:center; margin-bottom:.65rem }
+.sheet-matchup-header h4 { font-family:var(--serif); font-size:1.1rem }
+.sheet-matchup-header h4 span { font-weight:500 }
+.sheet-matchup-choices { grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:start }
+.sheet-matchup-choices.has-total { grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) minmax(8rem,auto) }
+.sheet-matchup .team { text-align:center }
+.sheet-matchup .team button { text-align:center; font-weight:650 }
+.sheet-matchup .team-away button.secondary,.sheet-matchup .team-away .team-fact { color:#892e24 }
+.sheet-matchup .team-home button.secondary,.sheet-matchup .team-home .team-fact { color:#185b3b }
+.sheet-matchup .team-fact { font-style:italic; padding-inline:.3rem }
+.sheet-versus { font-family:var(--serif); font-weight:bold; padding-top:.55rem }
+.sheet-total { text-align:center; border-left:1px solid var(--rule); padding-left:.65rem }
+.sheet-total .choices { gap:.25rem; margin-top:.25rem }
+.sheet-total button { text-align:center; padding:.35rem .45rem }
+@media screen and (max-width:650px) {
+  .sheet-matchup-choices.has-total { grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) }
+  .sheet-total { grid-column:1/-1; justify-self:center; border-left:0; padding:0 }
+  .sheet-matchup .team button { padding:.45rem .3rem }
+}
 .bracket-help { margin-bottom:1rem }
 .bracket-scroll { overflow-x:auto; padding-bottom:.65rem }
 .bracket-grid { --round-width:13rem; --round-gap:1.5rem; --slot-height:1.35rem; display:grid; grid-template-columns:repeat(var(--rounds,1),var(--round-width)); grid-template-rows:auto; grid-auto-rows:var(--slot-height); column-gap:var(--round-gap); width:max-content; padding-bottom:2.8rem }
@@ -194,6 +214,15 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
 @media (max-width: 600px) { .sheet-tools {grid-template-columns:1fr} .bracket-grid {--round-width:11.5rem} }
 @media print {
   .matchup-section-heading,.bracket-round { break-after:avoid }
+  .sheet-pick-section .matchup-section-heading { background:white; border:0; margin:.55rem 0 .25rem; padding:.15rem }
+  .sheet-pick-section h3 { text-decoration:underline }
+  .sheet-matchup { padding:.35rem 0; border:0 }
+  .sheet-matchup-header { margin-bottom:.2rem }
+  .sheet-matchup-header h4 { font-size:10pt }
+  .sheet-matchup-choices { margin-top:0; gap:.2rem }
+  .sheet-matchup .choices button { padding:.15rem; font-size:9pt }
+  .sheet-matchup .team-fact { font-size:8pt; margin-top:.12rem }
+  .sheet-versus { padding-top:.15rem }
   .bracket-scroll { overflow:visible }
   .bracket-grid { --round-width:1.55in; --round-gap:.18in; --slot-height:.19in; break-inside:avoid }
   .bracket-matchup { grid-template-rows:repeat(2,1fr) }

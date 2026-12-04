@@ -25,7 +25,16 @@ async function refresh() {
   render();
 }
 
-function matchup(game, interactive, showPicks=interactive) {
+function sheetTeamLabel(game,side,name){
+  const rank=String(game[side+'_rank']||'').trim().replace(/^#\s*/,'');
+  const conference=game[side+'_conference'];
+  const conferenceRecord=game[side+'_conference_record'];
+  const conferenceDetails=[conferenceRecord,conference].filter(Boolean).join(conferenceRecord?' in ':'');
+  const records=[game[side+'_record'],conferenceDetails].filter(Boolean).join(', ');
+  return (rank?'#'+rank+' ':'')+name+(records?' ('+records+')':'');
+}
+
+function matchup(game, interactive, showPicks=interactive, sheetView=false) {
   const pick = showPicks ? state.picks.find(entry => entry.game === game.id) : null;
   const locked = game.kickoff <= Date.now() || game.winner;
   const teams = ['away','home'].map(side => {
@@ -44,20 +53,31 @@ function matchup(game, interactive, showPicks=interactive) {
       return '<button class="'+(chosen?'chosen':'secondary')+'" aria-pressed="'+Boolean(chosen)+
         '" data-game="'+esc(game.id)+'" data-side="'+side+'" data-team="'+esc(name)+'" '+(disabled?'disabled':'')+'>'+
         (game[side+'_seed']&&name===slot.actual?'#'+esc(game[side+'_seed'])+' ':'')+
-        esc(name)+line+(game[side+'_score']!==null && name===slot.actual?' · '+game[side+'_score']:'')+'</button>';
+        esc(sheetView?sheetTeamLabel(game,side,name):name)+line+(game[side+'_score']!==null && name===slot.actual?' · '+game[side+'_score']:'')+'</button>';
     }).join('');
     const details=[game[side+'_rank']?'Rank '+game[side+'_rank']:'',game[side+'_record'],
       game[side+'_conference'],game[side+'_conference_record']?game[side+'_conference_record']+' in conference':''].filter(Boolean);
-    return '<div class="team">'+(source?'<small>Winner of '+esc(source.bowl)+
+    return '<div class="team team-'+side+'">'+(source?'<small>Winner of '+esc(source.bowl)+
       (projected?.team?' · Your pick: '+esc(projected.team):'')+'</small>':'')+teams+
-      (details.length?'<small class="team-fact">'+details.map(esc).join(' · ')+'</small>':'')+
+      (!sheetView&&details.length?'<small class="team-fact">'+details.map(esc).join(' · ')+'</small>':'')+
       (fact?'<small class="team-fact">'+esc(fact)+'</small>':'')+'</div>';
-  }).join('');
+  }).join(sheetView?'<span class="sheet-versus" aria-hidden="true">vs.</span>':'');
   const totalPick=showPicks?state.totals.find(entry=>entry.game===game.id):null;
-  const total=game.total_line===null?'':'<div class="gap"><strong>Total '+game.total_line+'</strong><div class="choices">'+
-    ['over','under'].map(side=>'<button class="'+(totalPick?.side===side?'chosen':'secondary')+'" aria-pressed="'+
+  const total=game.total_line===null?'':'<div class="'+(sheetView?'sheet-total':'gap')+'"><strong>'+
+    (sheetView?game.total_line+' points':'Total '+game.total_line)+'</strong><div class="choices">'+
+    (sheetView?['under','over']:['over','under']).map(side=>'<button class="'+(totalPick?.side===side?'chosen':'secondary')+'" aria-pressed="'+
       (totalPick?.side===side)+'" data-game="'+esc(game.id)+'" data-kind="total" data-side="'+side+'" '+
       (!interactive||locked?'disabled':'')+'>'+(side==='over'?'Over':'Under')+'</button>').join('')+'</div></div>';
+  if(sheetView){
+    const shared=[game.location,game.watch_on?'Watch on '+game.watch_on:''].filter(Boolean);
+    return '<article class="game sheet-matchup"><div class="sheet-matchup-header"><h4>'+esc(game.bowl)+
+      ' <span>('+esc(eastern.format(game.kickoff))+')</span></h4>'+
+      (shared.length?'<small>'+shared.map(esc).join(' · ')+'</small>':'')+
+      (locked?'<span class="tag noprint">'+(game.winner?'Final':'Locked')+'</span>':'')+'</div>'+
+      '<div class="choices sheet-matchup-choices'+(total?' has-total':'')+'">'+
+      teams+
+      total+'</div></article>';
+  }
   return '<article class="game"><div class="row"><h4>'+esc(game.bowl)+'</h4>'+
     '<span class="tag noprint">'+(game.winner?'Final':locked?'Locked':'Open')+'</span></div>'+
     '<small>'+esc(eastern.format(game.kickoff))+(game.location?' · '+esc(game.location):'')+
@@ -73,12 +93,12 @@ function schedule(interactive, sheetView=false) {
     grouped.get(game.section).push(game);
   }
   return [...grouped].filter(([,games]) => games.length).map(([name,games]) =>
-    '<section class="matchup-section"><div class="matchup-section-heading"><h3>'+esc(name)+'</h3><p class="muted">'+(
+    '<section class="matchup-section'+(sheetView?' sheet-pick-section':'')+'"><div class="matchup-section-heading"><h3>'+esc(name)+'</h3><p class="muted">'+(
       name==='Over/Under'?'Pick the winner for 2 points and the total for 1 point.':
       name==='Spreads'?'Pick the team to cover for 2 points.':
       name==='College Football Playoffs'?'Pick the team that advances for 2 points per game.':
       'Pick the outright winner for 2 points.')+'</p></div>'+
-    games.map(game => matchup(game, interactive, sheetView||interactive)).join('')+'</section>').join('');
+    games.map(game => matchup(game, interactive, sheetView||interactive, sheetView)).join('')+'</section>').join('');
 }
 
 function board() {
