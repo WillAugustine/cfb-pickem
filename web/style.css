@@ -319,3 +319,14 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
 @media print {
   .paper-sheet + .paper-sheet { margin-top:0; page-break-before:right; break-before:right }
 }
+
+.pot-summary { margin:.35rem 0 .65rem }
+.standing-ineligible { background:#323b37; color:#d4dcd7 }
+.standing-ineligible .digits,.scoreboard .standing-ineligible small { color:#c2ccc5 }
+.standing-status { display:block; font-size:.78rem; margin-top:.15rem }
+.commissioner-tabs { grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)) }
+.participant-summary { margin:.55rem 0 1rem }
+.participant-card ul { padding:0; margin:.75rem 0 0; list-style:none }
+.participant-sheet { display:flex; align-items:center; gap:.7rem; flex-wrap:wrap; border-top:1px solid var(--rule); padding:.7rem 0 }
+.participant-sheet > div { flex:1 1 12rem; overflow-wrap:anywhere }
+.participant-sheet p { font-size:.875rem; color:var(--muted) }

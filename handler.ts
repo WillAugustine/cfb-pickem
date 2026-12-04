@@ -31,7 +31,7 @@ export default {async fetch(request:Request,env:Env){
   const url=new URL(request.url),path=url.pathname;
   if(!path.startsWith('/api/')){
     if(path==='/groups'||path==='/create')return Response.redirect(new URL('/sheets',url),302);
-    const key=['/','/login','/sheets','/sheets/print','/standings','/admin','/admin/bracket','/upcoming'].includes(path)?'/':path;
+    const key=['/','/login','/sheets','/sheets/print','/standings','/admin','/admin/bracket','/admin/participants','/upcoming'].includes(path)?'/':path;
     if(!Object.hasOwn(assets,key))return new Response('Page not found',{status:404});
     if(key==='/fonts/Graduate-Regular.ttf'){
       const bytes=Uint8Array.from(atob(assets[key]),char=>char.charCodeAt(0));
@@ -44,6 +44,13 @@ export default {async fetch(request:Request,env:Env){
   const kickoffs='SELECT kickoff FROM games UNION ALL SELECT kickoff FROM removed_kickoffs';
   const now=Date.now(),token=(request.headers.get('Cookie')||'').match(/(?:^|; *)session=([a-f0-9-]+)/)?.[1]||'';
   const user=await query('SELECT u.id,u.name,u.admin FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token=? AND s.expires>?',token,now).first();
+  if(path==='/api/participants'&&request.method==='GET'){
+    if(!user?.admin)fail('Admin access required.',403);
+    const rows=await query(`SELECT u.name AS username,u.full_name,u.email,s.id,s.name,s.payment_method,
+      s.payment_other,s.estimated_mail_date,s.paid_at FROM users u LEFT JOIN sheets s ON s.uid=u.id
+      ORDER BY COALESCE(u.full_name,u.name) COLLATE NOCASE,u.id,s.name COLLATE NOCASE,s.id`).all();
+    return json({participants:rows.results});
+  }
   if(request.method==='GET'&&path.startsWith('/api/cfbd/')){
     if(!user?.admin)fail('Admin access required.',403);
     const key=env.CFBD_API_KEY;
@@ -158,7 +165,8 @@ export default {async fetch(request:Request,env:Env){
       SELECT sheet,game,side,team,'team' AS kind FROM sheet_picks
       UNION ALL SELECT sheet,game,side,NULL,'total' FROM total_picks
     )
-    SELECT e.*,s.name,u.name AS owner,guess.winning AS guess_winning,guess.losing AS guess_losing,
+    SELECT e.*,s.name,u.name AS owner,s.paid_at IS NOT NULL AND s.payment_method IS NOT 'fun' AS eligible,
+      s.payment_method='fun' AS for_fun,guess.winning AS guess_winning,guess.losing AS guess_losing,
       MAX(final.away_score,final.home_score) AS actual_winning,MIN(final.away_score,final.home_score) AS actual_losing
     FROM entries e JOIN sheets s ON s.id=e.sheet JOIN users u ON u.id=s.uid
     LEFT JOIN score_guesses guess ON guess.sheet=s.id
@@ -166,6 +174,16 @@ export default {async fetch(request:Request,env:Env){
     const slots=bracketSlots(games);
     const payment=user?{venmo:'@WillAugustine64',last4:env.PAYMENT_VENMO_LAST4||'',address:env.PAYMENT_MAIL_ADDRESS||''}:null;
     const ranks=rankSheets(games,rows,slots);
+    let potPosition=0, potRank=0, previousRank=0;
+    const standings=ranks.map(({id,...entry})=>{
+      if(entry.eligible){
+        potPosition++;
+        if(entry.rank!==previousRank)potRank=potPosition;
+        previousRank=entry.rank;
+      }
+      return {...entry,potRank:entry.eligible?potRank:null};
+    });
+    const paid=await query("SELECT COUNT(*) AS count FROM sheets WHERE paid_at IS NOT NULL AND payment_method IS NOT 'fun'").first();
     const rankBySheet=new Map(ranks.map(entry=>[entry.id,entry]));
     for(const own of sheets){
       const standings=rankBySheet.get(own.id);
@@ -185,7 +203,7 @@ export default {async fetch(request:Request,env:Env){
         totals:allTotals.results.filter(pick=>pick.sheet===entry.id),guess:allGuesses.results.find(pick=>pick.sheet===entry.id)}));
     }
     return json({user,sheets,sheet,games,picks,totals,guess,payment,sheetDeadline:deadline?.kickoff??null,
-      slots:Object.fromEntries(slots),ranks:ranks.map(({id,...entry})=>entry),printSheets,now})
+      slots:Object.fromEntries(slots),ranks:standings,paidEntries:paid?.count??0,printSheets,now})
   }
   if(request.method!=='POST')return json({error:'Unknown endpoint'},404);
   if(request.headers.get('Origin')!==url.origin || !request.headers.get('content-type')?.startsWith('application/json'))fail('Request origin rejected',403);
@@ -197,8 +215,12 @@ export default {async fetch(request:Request,env:Env){
     let uid;
     if(path.endsWith('/register')){
       if(name.length<2||b.password.length<12)fail('Use a username of 2–40 characters and a password of at least 12 characters.');
+      const fullName=clean(b.fullName,120),email=clean(b.email,254);
+      if(fullName.length<2)fail('Enter your full name.');
+      if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))fail('Enter a valid email address.');
       uid=random();const salt=random();
-      const result=await query('INSERT OR IGNORE INTO users(id,name,salt,hash) VALUES(?,?,?,?)',uid,name,salt,await hash(b.password,salt)).run();
+      const result=await query('INSERT OR IGNORE INTO users(id,name,salt,hash,full_name,email) VALUES(?,?,?,?,?,?)',
+        uid,name,salt,await hash(b.password,salt),fullName,email).run();
       if(!result.meta.changes)fail('That username is taken.',409)
     }else{
       const row=await query('SELECT * FROM users WHERE name=?',name).first();
@@ -216,12 +238,12 @@ export default {async fetch(request:Request,env:Env){
     await query('UPDATE users SET admin=1 WHERE id=?',user.id).run();return json({ok:true})
   }
   const sheetOpen=`NOT EXISTS (SELECT 1 FROM (${kickoffs}) WHERE kickoff<=?)`;
-  if(['/api/sheet','/api/sheet-payment','/api/pick','/api/tiebreaker'].includes(path)
+  if(['/api/sheet','/api/pick','/api/tiebreaker'].includes(path)
     && await query(`SELECT 1 FROM (${kickoffs}) WHERE kickoff<=? LIMIT 1`,Date.now()).first())
     fail('All sheets locked at the first kickoff.',409);
   if(path==='/api/sheet'||path==='/api/sheet-payment'){
-    const method=b.paymentMethod;
-    if(!['fun','venmo','check','cash','other'].includes(method))fail('Select a payment method.');
+    const method=b.paymentMethod||null;
+    if(method!==null&&!['fun','venmo','check','cash','other'].includes(method))fail('Select a valid payment method.');
     const other=method==='other'?clean(b.paymentOther,80):null;
     if(method==='other'&&!other)fail('Describe the other payment method in 80 characters or fewer.');
     const date=['check','cash'].includes(method)&&b.estimatedMailDate?b.estimatedMailDate:null;
@@ -231,9 +253,10 @@ export default {async fetch(request:Request,env:Env){
       if(!Number.isFinite(timestamp)||new Date(timestamp).toISOString().slice(0,10)!==date)fail('Enter a valid estimated mail date.');
     }
     if(path==='/api/sheet-payment'){
-      const result=await query(`UPDATE sheets SET payment_method=?,payment_other=?,estimated_mail_date=? WHERE id=? AND uid=? AND ${sheetOpen}`,
-        method,other,date,clean(b.sheet),user.id,Date.now()).run();
-      if(!result.meta.changes)fail('The sheet is locked or unavailable.',409);
+      const result=await query(`UPDATE sheets SET payment_method=?,payment_other=?,estimated_mail_date=?,
+        paid_at=CASE WHEN ?='fun' THEN NULL ELSE paid_at END WHERE id=? AND uid=?`,
+        method,other,date,method,clean(b.sheet),user.id).run();
+      if(!result.meta.changes)fail('Sheet not found.',404);
       return json({ok:true});
     }
     if(!name)fail('Enter a sheet name of up to 40 characters.');
@@ -245,9 +268,8 @@ export default {async fetch(request:Request,env:Env){
   }
   if(path==='/api/pick'){
     const gameId=clean(b.game),sheetId=clean(b.sheet);
-    const ownedSheet=await query('SELECT payment_method FROM sheets WHERE id=? AND uid=?',sheetId,user.id).first();
+    const ownedSheet=await query('SELECT id FROM sheets WHERE id=? AND uid=?',sheetId,user.id).first();
     if(!ownedSheet)fail('Sheet not found.',404);
-    if(!ownedSheet.payment_method)fail('Save a payment method before making picks.',409);
     if(b.kind==='total'){
       if(!['over','under'].includes(b.side))fail('Choose over or under.');
       const saved=await query(`INSERT INTO total_picks (sheet,game,side)
@@ -306,6 +328,13 @@ export default {async fetch(request:Request,env:Env){
     return json({ok:true});
   }
   if(!user.admin)fail('Admin access required.',403);
+  if(path==='/api/participant-payment'){
+    if(typeof b.paid!=='boolean')fail('Choose a payment status.');
+    const result=await query(`UPDATE sheets SET paid_at=? WHERE id=? AND (?=0 OR payment_method IS NOT 'fun')`,
+      b.paid?Date.now():null,clean(b.sheet),Number(b.paid)).run();
+    if(!result.meta.changes)fail('Sheet not found or marked just for fun.',409);
+    return json({ok:true});
+  }
   if(path==='/api/game-remove'){
     const id=clean(b.game);
     if(await query('SELECT id FROM games WHERE away_source=? OR home_source=? LIMIT 1',id,id).first())

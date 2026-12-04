@@ -40,13 +40,14 @@ function bracketSlots(games: Game[]) {
 
 function rankSheets(games: Game[], rows: any[], slots: ReturnType<typeof bracketSlots>) {
   const schedule = new Map(games.map(game=>[game.id,game]));
-  const entries = new Map<string, {id:string,name:string,owner:string,points:number,remaining:number,error:number,rank:number}>();
+  const entries = new Map<string, {id:string,name:string,owner:string,points:number,remaining:number,error:number,rank:number,eligible:boolean,forFun:boolean}>();
   for (const row of rows) {
     const game = schedule.get(row.game);
     if (!game) continue;
     let entry = entries.get(row.sheet);
     if (!entry) {
-      entry = {id:row.sheet,name:row.name,owner:row.owner,points:0,remaining:0,error:Infinity,rank:0};
+      entry = {id:row.sheet,name:row.name,owner:row.owner,points:0,remaining:0,error:Infinity,rank:0,
+        eligible:Boolean(row.eligible),forFun:Boolean(row.for_fun)};
       entries.set(row.sheet,entry);
     }
     const hasScore = game.away_score !== null && game.home_score !== null;

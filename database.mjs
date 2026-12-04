@@ -37,6 +37,10 @@ try {
     db.exec(readFileSync('drizzle/0007_removed_kickoff.sql','utf8'));
     db.exec('PRAGMA user_version=8');
   }
+  if(version<9){
+    db.exec(readFileSync('drizzle/0008_participants.sql','utf8'));
+    db.exec('PRAGMA user_version=9');
+  }
   db.exec('COMMIT');
 } catch(error){db.exec('ROLLBACK');throw error}
 export const DB={prepare(sql){

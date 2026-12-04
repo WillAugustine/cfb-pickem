@@ -5,6 +5,7 @@ const printRoute=path==='/sheets/print';
 const printParams=printRoute?new URLSearchParams(location.search):null;
 const sections = ['Money Line', 'Over/Under', 'Spreads', 'College Football Playoffs'];
 const playoffSection=sections[3];
+const entryFee=20;
 const eastern = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York', timeZoneName: 'short',
   month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit'
@@ -26,6 +27,11 @@ async function refresh() {
   const response = await fetch('/api/state?sheet='+encodeURIComponent(id)+(printParams?.has('all')?'&print=all':''));
   if (!response.ok) throw Error('Could not load the bowl board. Refresh to retry.');
   state = await response.json();
+  if(path==='/admin/participants'&&state.user?.admin){
+    const response=await fetch('/api/participants');
+    if(!response.ok)throw Error('Could not load participants. Refresh to retry.');
+    state.participants=(await response.json()).participants;
+  }
   render();
 }
 
@@ -109,23 +115,30 @@ function schedule(interactive, sheetView=false) {
 
 function board() {
   const rows = state.ranks.map(entry => {
-    return '<tr><td>'+entry.rank+'</td><td>'+esc(entry.name)+'<small class="team-fact">'+esc(entry.owner)+
-      '</small></td><td class="digits">'+entry.points+'</td><td class="digits">'+entry.remaining+'</td></tr>';
+    const eligibility=entry.eligible?'Pot rank #'+entry.potRank:entry.forFun?'Just for fun · Ineligible':'Unpaid · Ineligible';
+    return '<tr class="'+(entry.eligible?'':'standing-ineligible')+'"><td>'+entry.rank+'</td><td>'+esc(entry.name)+
+      '<small class="standing-status">'+esc(entry.owner)+' · '+eligibility+'</small></td><td class="digits">'+entry.points+
+      '</td><td class="digits">'+entry.remaining+'</td></tr>';
   }).join('');
   const content = rows
     ? '<table><thead><tr><th scope="col">Rank</th><th scope="col">Sheet</th><th scope="col">Pts</th>'+
       '<th scope="col">Possible points remaining</th></tr></thead><tbody>'+rows+'</tbody></table>'+
       '<small>Remaining points count saved picks that can still earn points. Ties use the combined error on the championship score guess.</small>'
     : '<p class="gap">'+(state.user?'Sheets appear after their first saved pick.':'Sign in to see league standings.')+'</p>';
-  return '<section class="panel scoreboard"><h2>Scoreboard</h2>'+content+'</section>';
+  return '<section class="panel scoreboard"><h2>Scoreboard</h2><p class="pot-summary">Pot <strong>$'+
+    ((state.paidEntries||0)*entryFee).toLocaleString('en-US')+'</strong> · $'+entryFee+
+    ' per sheet · Winner takes all</p>'+content+'</section>';
 }
 
 function auth() {
   const title = registering ? 'Create account' : 'Sign in';
   const password = registering ? 'minlength="12" autocomplete="new-password"' : 'autocomplete="current-password"';
+  const contact=registering?field('Full name','fullName','text','autocomplete="name" maxlength="120"')+
+    field('Email address','email','email','autocomplete="email" maxlength="254"')+
+    '<p class="muted">Only the commissioner can see your full name and email. They’re used to add you to the mailing list for pool updates. Your email isn’t used for account recovery.</p>':'';
   return heading(title)+'<div class="panel auth">'+form(registering?'register':'login',
     field('Username','name','text','autocomplete="username" maxlength="40"')+
-    field('Password','password','password',password),title)+'<button class="quiet gap" data-action="auth">'+
+    field('Password','password','password',password)+contact,title)+'<button class="quiet gap" data-action="auth">'+
     (registering?'Already registered? Sign in':'New player? Create an account')+'</button></div>';
 }
 
@@ -207,12 +220,15 @@ function editFields(game) {
 }
 function admin() {
   const bracket=path==='/admin/bracket';
+  const participants=path==='/admin/participants';
   const title=heading(bracket?'Create bracket':'Schedule bowl games');
   if(!state.user.admin)return title+panel('Admin access',
     form('claim',field('Commissioner setup key','key','password'),'Enable admin access'));
   const tabs='<nav class="commissioner-tabs" aria-label="Commissioner sections">'+
-    '<a href="/admin" '+(!bracket?'aria-current="page"':'')+'><strong>Bowl games</strong><span>Schedule matchups and set lines</span></a>'+
-    '<a href="/admin/bracket" '+(bracket?'aria-current="page"':'')+'><strong>Playoff bracket</strong><span>Set up rounds and advancement</span></a></nav>';
+    '<a href="/admin" '+(!bracket&&!participants?'aria-current="page"':'')+'><strong>Bowl games</strong><span>Schedule matchups and set lines</span></a>'+
+    '<a href="/admin/bracket" '+(bracket?'aria-current="page"':'')+'><strong>Playoff bracket</strong><span>Set up rounds and advancement</span></a>'+
+    '<a href="/admin/participants" '+(participants?'aria-current="page"':'')+'><strong>Manage participants</strong><span>View contacts, sheets, and payments</span></a></nav>';
+  if(participants)return '<div class="commissioner-heading">'+heading('Commissioner')+tabs+'</div>'+participantList();
   const seasonImport='<div class="import-panel gap"><label>CFBD season<input id="cfbd-year" type="number" min="2000" max="2099" value="'+
     (cfbdYear||new Date().getFullYear()-(new Date().getMonth()<2?1:0))+'"></label><div class="tools">'+
     (bracket?'<button type="button" data-action="preview-cfp">Preview CFBD bracket</button>'+
@@ -262,7 +278,7 @@ function tiebreaker(sheet) {
     ' &nbsp; Loser: '+esc(guess?.losing??'_____')+'</p><p class="printonly blank-score">Winner: _____ &nbsp; Loser: _____</p>';
   const fields=field('Winning score','winning','number','min="0" max="500" value="'+esc(guess?.winning)+'"')+
     field('Losing score','losing','number','min="0" max="500" value="'+esc(guess?.losing)+'"');
-  const control=sheet?.payment_method && !sheetsLocked() && !final.winner
+  const control=sheet && !sheetsLocked() && !final.winner
     ? form('tiebreaker',fields,'Save score guess')
     : '<p>'+(guess?'Your guess: '+guess.winning+'–'+guess.losing:'No score guess saved.')+'</p>';
   return panel('Championship tiebreaker','<p>Guess the final score. Closest combined error wins a points tie.</p>'+
@@ -272,12 +288,38 @@ function tiebreaker(sheet) {
 const paymentOptions=[
   ['fun','Not paying - just for fun'],['venmo','Venmo'],['check','Check'],['cash','Cash'],['other','Other']
 ];
+const paymentLabel=method=>paymentOptions.find(([key])=>key===method)?.[1]||'Payment method pending';
+
+function participantList(){
+  const people=new Map();
+  for(const entry of state.participants){
+    if(!people.has(entry.username))people.set(entry.username,{...entry,sheets:[]});
+    if(entry.id)people.get(entry.username).sheets.push(entry);
+  }
+  const cards=[...people.values()].map(person=>{
+    const sheets=person.sheets.map(sheet=>{
+      const forFun=sheet.payment_method==='fun';
+      const notes=[paymentLabel(sheet.payment_method),sheet.payment_other,
+        sheet.estimated_mail_date?'Estimated mail date '+sheet.estimated_mail_date:''].filter(Boolean);
+      return '<li class="participant-sheet"><div><strong>'+esc(sheet.name)+'</strong><p>'+notes.map(esc).join(' · ')+'</p></div>'+
+        '<span class="tag">'+(forFun?'Just for fun':sheet.paid_at?'Paid':'Unpaid')+'</span>'+
+        (forFun?'':'<button type="button" class="secondary" data-payment-sheet="'+esc(sheet.id)+'" data-paid="'+
+          (!sheet.paid_at)+'">'+(sheet.paid_at?'Mark unpaid':'Mark paid')+'</button>')+'</li>';
+    }).join('');
+    return '<section class="panel participant-card"><h3>'+esc(person.full_name||person.username)+'</h3>'+
+      '<p class="muted">'+[person.full_name?person.username:'Full name unavailable',person.email||'Email unavailable'].map(esc).join(' · ')+'</p>'+
+      (sheets?'<ul>'+sheets+'</ul>':'<p class="gap">No sheets yet.</p>')+'</section>';
+  }).join('');
+  return '<h2>Manage participants</h2><p class="participant-summary">$'+entryFee+' per sheet · Winner takes all · '+
+    state.paidEntries+' paid · $'+(state.paidEntries*entryFee).toLocaleString('en-US')+' pot</p>'+
+    (cards||'<p>No participants yet.</p>');
+}
 
 function paymentFields(sheet={}){
   const payment=state.payment||{};
   const options=paymentOptions.map(([value,label])=>'<option value="'+value+'" '+
     (sheet.payment_method===value?'selected':'')+'>'+label+'</option>').join('');
-  return '<label>How will you pay?<select name="paymentMethod" required><option value="">Choose a method</option>'+
+  return '<label>How will you pay?<select name="paymentMethod"><option value="">Decide later</option>'+
     options+'</select></label><div class="payment-note" data-payment-for="venmo" hidden>'+
     '<strong>'+esc(payment.venmo||'Venmo')+'</strong>'+
     (payment.last4?'<span>Phone verification · last four digits: '+esc(payment.last4)+'</span>':'')+'</div>'+
@@ -313,7 +355,6 @@ function sheetsPage(){
   const count=games.length+games.filter(game=>game.total_line!=null).length+Number(games.some(game=>game.championship));
   const savedCount=entry=>entry.picks_saved+entry.has_tiebreaker;
   const missing=entry=>Math.max(0,count-savedCount(entry));
-  const paymentLabel=entry=>paymentOptions.find(([key])=>key===entry.payment_method)?.[1]||'Payment method required';
   const sheetCards=sheets.map(entry=>{
     const remaining=missing(entry);
     const message=!count?'Schedule pending':remaining?remaining+' pick'+(remaining===1?'':'s')+' missing':'All picks complete';
@@ -322,11 +363,13 @@ function sheetsPage(){
       (entry.id===sheet?.id)+'"><strong>'+esc(entry.name)+'</strong><span class="sheet-card-stats">'+
       stat('Points',entry.points)+stat('Remaining',entry.remaining)+stat('Rank',entry.rank==null?'—':'#'+entry.rank)+'</span>'+
       '<span class="'+(remaining?'pick-warning':'muted')+'">'+
-      message+'</span><small>'+esc(paymentLabel(entry))+'</small></button>';
+      message+'</span><small>'+esc(paymentLabel(entry.payment_method))+'</small></button>';
   }).join('');
   const create=form('sheet',field('Sheet name','name','text',
-    'maxlength="40" value="'+esc(nextSheetName(user.name,sheets))+'"')+paymentFields(),'Create sheet');
-  const payment=sheet?form('sheet-payment',paymentFields(sheet),'Save payment method'):'';
+    'maxlength="40" value="'+esc(nextSheetName(user.name,sheets))+'"')+
+    '<p class="muted">$'+entryFee+' per sheet to enter the pot. Winner takes all. You can make picks while you decide how to pay.</p>','Create sheet');
+  const payment=sheet?form('sheet-payment','<p class="muted">$'+entryFee+' per sheet. Only confirmed paid entries are eligible for the winner-takes-all pot.</p>'+
+    paymentFields(sheet),'Save payment method'):'';
   const dialog=(id,title,content)=>'<dialog class="sheet-dialog" id="'+id+'" aria-labelledby="'+id+'-title">'+
     '<div class="row"><h2 id="'+id+'-title">'+title+'</h2><button type="button" class="quiet" data-action="close-sheet-dialog">Close</button></div>'+
     content+'<p class="pick-warning" data-dialog-status role="alert"></p></dialog>';
@@ -341,17 +384,17 @@ function sheetsPage(){
   const manager='<section class="panel sheet-setup noprint"><div class="row"><h2>Your sheets</h2>'+
     (!locked?'<button type="button" data-action="open-new-sheet">New sheet</button>':'')+'</div>'+
     (sheetCards?'<div class="sheet-card-list">'+sheetCards+'</div>':'<p class="muted">You haven’t created a sheet yet.</p>')+'</section>';
-  const paymentControl=sheet?'<div class="tools noprint"><span>'+esc(paymentLabel(sheet))+'</span>'+
-    '<button type="button" class="secondary" data-action="open-sheet-payment">'+(locked?'View payment details':'Edit payment')+'</button></div>':'';
+  const paymentControl=sheet?'<div class="tools noprint"><span>'+esc(paymentLabel(sheet.payment_method))+'</span>'+
+    '<button type="button" class="secondary" data-action="open-sheet-payment">Edit payment</button></div>':'';
   return banner+manager+
     '<section class="sheet-masthead noprint"><div><span class="eyebrow">'+(sheet?'Active sheet':'My pick sheets')+'</span><h1>'+title+'</h1>'+
     (sheet?'<p>'+savedCount(sheet)+' of '+count+' picks saved</p>':'')+'</div>'+print+'</section>'+
     paymentControl+(!locked?dialog('new-sheet-dialog','New sheet',create):'')+
-    (sheet?dialog('sheet-payment-dialog','Payment for '+esc(sheet.name),locked?'<fieldset data-payment-readonly disabled>'+paymentFields(sheet)+'</fieldset>':payment):'')+
+    (sheet?dialog('sheet-payment-dialog','Payment for '+esc(sheet.name),payment):'')+
     '<div class="saved-sheet-details printonly"><h1>'+title+'</h1><p>Sheet owner: '+esc(user.name)+'</p></div>'+
     '<div class="blank-sheet-details printonly"><h1>Blank pick sheet</h1><p>Sheet name: ____________________ &nbsp; Sheet owner: ____________________</p></div>'+
-    panel('Bowl picks',schedule(Boolean(sheet?.payment_method)&&!locked,true))+
-    playoffBracket(Boolean(sheet?.payment_method)&&!locked)+tiebreaker(sheet)+
+    panel('Bowl picks',schedule(Boolean(sheet)&&!locked,true))+
+    playoffBracket(Boolean(sheet)&&!locked)+tiebreaker(sheet)+
     '<dialog id="bracket-team-info"><div class="team-dialog-body"></div><form method="dialog"><button>Close</button></form></dialog>';
 }
 
@@ -616,14 +659,14 @@ function render() {
   if (path==='/') main.innerHTML=home();
   else if (!user && path!=='/upcoming') main.innerHTML=auth();
   else if (path==='/login') location.replace('/sheets');
-  else if (path==='/admin'||path==='/admin/bracket') main.innerHTML=admin();
+  else if (path==='/admin'||path==='/admin/bracket'||path==='/admin/participants') main.innerHTML=admin();
   else if (path==='/upcoming') main.innerHTML=upcomingPage();
   else if (path==='/standings') main.innerHTML=heading('Standings')+board();
   else {
     const bracketScroll=main.querySelector('.bracket-scroll')?.scrollLeft||0;
     const sheetScroll=main.querySelector('.sheet-card-list')?.scrollLeft||0;
     main.innerHTML=sheetsPage();
-    main.querySelectorAll('form[data-op="sheet"],form[data-op="sheet-payment"],[data-payment-readonly]').forEach(syncPayment);
+    main.querySelectorAll('form[data-op="sheet-payment"]').forEach(syncPayment);
     positionBracket();
     const bracket=main.querySelector('.bracket-scroll');
     if(bracket)bracket.scrollLeft=bracketScroll;
@@ -695,6 +738,8 @@ document.addEventListener('input',event=>{
 document.addEventListener('click',event=>{
   const button=event.target.closest('button');
   if(!button) return;
+  if(button.dataset.paymentSheet)
+    mutate('participant-payment',{sheet:button.dataset.paymentSheet,paid:button.dataset.paid==='true'});
   if(button.dataset.removeGame&&!busy){
     const game=state.games.find(entry=>entry.id===button.dataset.removeGame);
     if(game&&window.confirm('Remove '+game.bowl+' from the lineup? This permanently removes its picks and recalculates standings.'))

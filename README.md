@@ -25,7 +25,7 @@ Commissioner Games at `/admin` creates Money Line, Over/Under, and Spread games.
 
 Existing group sheets and saved picks carry over as separate entries in the single league. Each migrated sheet keeps its former group name.
 
-Sheets require a payment method before new picks can be saved. Set `PAYMENT_MAIL_ADDRESS` and `PAYMENT_VENMO_LAST4` in the server environment to provide mailing and Venmo verification details to signed-in players. The app records the chosen method and optional estimated mail date. Payments are arranged outside the app.
+Players can make picks before choosing a payment method. A sheet costs $20 to enter the winner-takes-all pot. A commissioner marks received payments under Manage participants. Unpaid and just-for-fun entries keep their points and are ineligible for the pot. Set `PAYMENT_MAIL_ADDRESS` and `PAYMENT_VENMO_LAST4` in the server environment to provide mailing and Venmo verification details to signed-in players. The app records the chosen method and optional estimated mail date. Payments are arranged outside the app.
 
 Set `CFBD_API_KEY` alongside `SPORTS_API_KEY` in the server environment to enrich Find games results with school names, conferences, and overall and conference records. January and February bowls use the prior season year. American moneyline odds are informational.
 
