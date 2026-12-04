@@ -343,10 +343,7 @@ document.addEventListener('change',event=>{
   if(event.target.name==='section')syncDraft(event.target.form);
 });
 document.addEventListener('input',event=>{
-  if(event.target.name==='away'||event.target.name==='home'){
-    const label=event.target.form.querySelector('[data-team-label="'+event.target.name+'"]');
-    if(label)label.textContent=event.target.value||event.target.name;
-  }
+  if(event.target.name==='away'||event.target.name==='home')syncTeamNames(event.target.form);
 });
 document.addEventListener('click',event=>{
   const button=event.target.closest('button');
@@ -364,7 +361,11 @@ document.addEventListener('click',event=>{
   if(button.dataset.action==='remove-draft'){
     const drafts=document.querySelectorAll('#game-drafts form');
     if(drafts.length>1)button.closest('form').remove();
-    else button.closest('form').reset();
+    else{
+      const form=button.closest('form');
+      form.reset();
+      syncDraft(form);
+    }
     numberDrafts();
   }
   if(['print','print-blank'].includes(button.dataset.action)){
@@ -372,7 +373,18 @@ document.addEventListener('click',event=>{
     window.print();
   }
 });
+function syncTeamNames(form){
+  for(const [side,fallback] of [['away','Away'],['home','Home']]){
+    const name=form.elements.namedItem(side)?.value.trim()||fallback;
+    const heading=form.querySelector('[data-team-label="'+side+'"]');
+    const option=form.querySelector('select[name="favorite"] option[value="'+side+'"]');
+    for(const element of [heading,option]){
+      if(element&&element.textContent!==name)element.textContent=name;
+    }
+  }
+}
 function syncDraft(form){
+  syncTeamNames(form);
   const kind=form.querySelector('input[name="section"]:checked')?.value;
   const spread=form.querySelector('.line-spread');
   const total=form.querySelector('.line-total');
