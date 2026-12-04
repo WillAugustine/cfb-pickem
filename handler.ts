@@ -1,6 +1,6 @@
 declare const assets: Record<string,string>;
 type Statement={bind(...values:unknown[]):Statement,first():Promise<any>,all():Promise<{results:any[]}>,run():Promise<{meta:{changes:number}}>};
-type Env={DB:{prepare(sql:string):Statement,batch(queries:Statement[]):Promise<unknown>},ADMIN_SETUP_KEY?:string,SPORTS_API_KEY?:string,CFBD_API_KEY?:string};
+type Env={DB:{prepare(sql:string):Statement,batch(queries:Statement[]):Promise<{meta:{changes:number}}[]>},ADMIN_SETUP_KEY?:string,SPORTS_API_KEY?:string,CFBD_API_KEY?:string,PAYMENT_MAIL_ADDRESS?:string,PAYMENT_VENMO_LAST4?:string};
 const hex=(bytes:ArrayBuffer)=>Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
 const random=()=>crypto.randomUUID();
 const json=(data:unknown,status=200,extra={})=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store',...extra}});
@@ -144,7 +144,7 @@ export default {async fetch(request:Request,env:Env){
   }
   if(request.method==='GET' && path==='/api/state'){
     const games=(await query('SELECT * FROM games ORDER BY kickoff,id').all()).results;
-    const sheets=user?(await query('SELECT id,name FROM sheets WHERE uid=? ORDER BY name,id',user.id).all()).results:[];
+    const sheets=user?(await query('SELECT id,name,payment_method,payment_other,estimated_mail_date FROM sheets WHERE uid=? ORDER BY name,id',user.id).all()).results:[];
     const sheet=sheets.find(entry=>entry.id===url.searchParams.get('sheet'))||sheets[0];
     const picks=sheet?(await query('SELECT game,side,team FROM sheet_picks WHERE sheet=?',sheet.id).all()).results:[];
     const totals=sheet?(await query('SELECT game,side FROM total_picks WHERE sheet=?',sheet.id).all()).results:[];
@@ -159,7 +159,8 @@ export default {async fetch(request:Request,env:Env){
     LEFT JOIN score_guesses guess ON guess.sheet=s.id
     LEFT JOIN games final ON final.id=guess.game AND final.championship=1`).all()).results:[];
     const slots=bracketSlots(games);
-    return json({user,sheets,sheet,games,picks,totals,guess,slots:Object.fromEntries(slots),ranks:rankSheets(games,rows,slots),now})
+    const payment=user?{venmo:'@WillAugustine64',last4:env.PAYMENT_VENMO_LAST4||'',address:env.PAYMENT_MAIL_ADDRESS||''}:null;
+    return json({user,sheets,sheet,games,picks,totals,guess,payment,slots:Object.fromEntries(slots),ranks:rankSheets(games,rows,slots),now})
   }
   if(request.method!=='POST')return json({error:'Unknown endpoint'},404);
   if(request.headers.get('Origin')!==url.origin || !request.headers.get('content-type')?.startsWith('application/json'))fail('Request origin rejected',403);
@@ -189,14 +190,34 @@ export default {async fetch(request:Request,env:Env){
     if(!env.ADMIN_SETUP_KEY||env.ADMIN_SETUP_KEY.length<24||b.key!==env.ADMIN_SETUP_KEY)fail('Admin key rejected.',403);
     await query('UPDATE users SET admin=1 WHERE id=?',user.id).run();return json({ok:true})
   }
-  if(path==='/api/sheet'){
+  if(path==='/api/sheet'||path==='/api/sheet-payment'){
+    const method=b.paymentMethod;
+    if(!['fun','venmo','check','cash','other'].includes(method))fail('Select a payment method.');
+    const other=method==='other'?clean(b.paymentOther,80):null;
+    if(method==='other'&&!other)fail('Describe the other payment method in 80 characters or fewer.');
+    const date=['check','cash'].includes(method)&&b.estimatedMailDate?b.estimatedMailDate:null;
+    if(date!==null){
+      if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date))fail('Enter a valid estimated mail date.');
+      const timestamp=Date.parse(date);
+      if(!Number.isFinite(timestamp)||new Date(timestamp).toISOString().slice(0,10)!==date)fail('Enter a valid estimated mail date.');
+    }
+    if(path==='/api/sheet-payment'){
+      const result=await query('UPDATE sheets SET payment_method=?,payment_other=?,estimated_mail_date=? WHERE id=? AND uid=?',
+        method,other,date,clean(b.sheet),user.id).run();
+      if(!result.meta.changes)fail('Sheet not found.',404);
+      return json({ok:true});
+    }
     if(!name)fail('Enter a sheet name of up to 40 characters.');
     const id=random();
-    await query('INSERT INTO sheets (id,uid,name) VALUES(?,?,?)',id,user.id,name).run();
+    await query('INSERT INTO sheets (id,uid,name,payment_method,payment_other,estimated_mail_date) VALUES(?,?,?,?,?,?)',
+      id,user.id,name,method,other,date).run();
     return json({sheet:id});
   }
   if(path==='/api/pick'){
     const gameId=clean(b.game),sheetId=clean(b.sheet);
+    const ownedSheet=await query('SELECT payment_method FROM sheets WHERE id=? AND uid=?',sheetId,user.id).first();
+    if(!ownedSheet)fail('Sheet not found.',404);
+    if(!ownedSheet.payment_method)fail('Save a payment method before making picks.',409);
     if(b.kind==='total'){
       if(!['over','under'].includes(b.side))fail('Choose over or under.');
       const saved=await query(`INSERT INTO total_picks (sheet,game,side)
@@ -214,13 +235,33 @@ export default {async fetch(request:Request,env:Env){
       const slots=bracketSlots(games).get(gameId)!;
       team=clean(b.team);
       side=slots.away.viable.includes(team)?'away':slots.home.viable.includes(team)?'home':null;
+      if(side){
+        const source=game[side+'_source'];
+        if(source){
+          const feeder=await query('SELECT team FROM sheet_picks WHERE sheet=? AND game=?',sheetId,source).first();
+          if(team!==(feeder?.team||slots[side].actual))fail('Pick the advancing team in the previous round first.',409);
+        }
+      }
     }
     if(!['away','home'].includes(side))fail('Choose an eligible team.');
-    const saved=await query(`INSERT INTO sheet_picks (sheet,game,side,team)
+    const timestamp=Date.now();
+    const save=query(`INSERT INTO sheet_picks (sheet,game,side,team)
       SELECT s.id,g.id,?,? FROM sheets s JOIN games g ON g.id=?
       WHERE s.id=? AND s.uid=? AND g.kickoff>? AND g.winner IS NULL
       ON CONFLICT(sheet,game) DO UPDATE SET side=excluded.side,team=excluded.team`,
-      side,team,gameId,sheetId,user.id,Date.now()).run();
+      side,team,gameId,sheetId,user.id,timestamp);
+    let saved;
+    if(game.section===playoffSection){
+      const clear=query(`WITH RECURSIVE downstream(id) AS (
+        SELECT id FROM games WHERE away_source=? OR home_source=?
+        UNION SELECT g.id FROM games g JOIN downstream d ON g.away_source=d.id OR g.home_source=d.id
+      ) DELETE FROM sheet_picks
+      WHERE sheet=? AND game IN (SELECT g.id FROM games g JOIN downstream d ON g.id=d.id WHERE g.kickoff>? AND g.winner IS NULL)
+        AND team=(SELECT p.team FROM sheet_picks p JOIN games g ON g.id=p.game
+          WHERE p.sheet=? AND p.game=? AND g.kickoff>? AND g.winner IS NULL AND p.team<>?)`,
+        gameId,gameId,sheetId,timestamp,sheetId,gameId,timestamp,team);
+      [,saved]=await env.DB.batch([clear,save]);
+    }else saved=await save.run();
     if(!saved.meta.changes)fail('This game is locked or the sheet is unavailable.',409);
     return json({ok:true})
   }

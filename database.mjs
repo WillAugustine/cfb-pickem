@@ -29,6 +29,10 @@ try {
     db.exec(readFileSync('drizzle/0005_playoff_seeds.sql','utf8'));
     db.exec('PRAGMA user_version=6');
   }
+  if(version<7){
+    db.exec(readFileSync('drizzle/0006_sheet_payment.sql','utf8'));
+    db.exec('PRAGMA user_version=7');
+  }
   db.exec('COMMIT');
 } catch(error){db.exec('ROLLBACK');throw error}
 export const DB={prepare(sql){

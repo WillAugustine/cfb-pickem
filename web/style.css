@@ -158,3 +158,47 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
   .print-blank .choices button { color: black; border: 1px solid #777; background: white }
   .print-blank .choices button::before { content: '□ ' }
 }
+
+.sheet-masthead { display:flex; justify-content:space-between; align-items:end; flex-wrap:wrap; gap:1.25rem; padding:1.6rem; margin:1.5rem 0 1rem; color:white; background:var(--ink); border-bottom:4px solid #b79252; border-radius:6px }
+.sheet-masthead h1 { overflow-wrap:anywhere }
+.sheet-masthead .eyebrow { color:#ffe0a1 }
+.sheet-tools { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:1rem; align-items:start }
+.sheet-tools details { padding:.65rem; border:1px solid var(--rule); border-radius:4px }
+.sheet-payment { margin-top:1rem; border-top:1px solid var(--rule); padding-top:.8rem }
+.payment-note { display:grid; gap:.3rem; background:#e8f1eb; padding:.8rem; border-radius:4px }
+.payment-note address { font-style:normal; white-space:pre-line }
+[data-payment-for][hidden] { display:none }
+.matchup-section-heading { background:#e8f1eb; border-left:4px solid var(--pine); padding:.7rem .85rem; margin-top:1rem }
+.matchup-section-heading p { margin-top:.2rem }
+.bracket-help { margin-bottom:1rem }
+.bracket-scroll { overflow-x:auto; padding-bottom:.65rem }
+.bracket-grid { --round-width:13rem; --round-gap:1.5rem; --slot-height:1.35rem; display:grid; grid-template-columns:repeat(var(--rounds,1),var(--round-width)); grid-template-rows:auto; grid-auto-rows:var(--slot-height); column-gap:var(--round-gap); width:max-content; padding-bottom:2.8rem }
+.bracket-round { margin-bottom:.65rem; color:var(--pine) }
+.bracket-matchup { display:grid; grid-template-rows:repeat(2,1fr); height:calc(3 * var(--slot-height)); grid-row-end:span 3; align-self:start; background:white; border:1px solid var(--rule); border-radius:5px; z-index:1 }
+.bracket-team { display:grid; grid-template-columns:minmax(0,1fr) auto; min-height:0 }
+.bracket-team + .bracket-team,.bracket-tbd + .bracket-team,.bracket-team + .bracket-tbd { border-top:1px solid var(--rule) }
+.bracket-pick { display:flex; justify-content:space-between; align-items:center; gap:.2rem; min-width:0; border:0; padding:.2rem .35rem; width:100%; text-align:left; font-size:.82rem }
+.bracket-pick span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.bracket-pick small { color:inherit; white-space:nowrap; font-size:.74rem }
+.bracket-pick.chosen::before { content:none }
+.bracket-pick.chosen { box-shadow:inset 3px 0 #d7a94d }
+.team-info { border:0; border-left:1px solid var(--rule); border-radius:0; padding:0 .45rem; font-size:1rem }
+.bracket-tbd { color:var(--muted); font-size:.75rem; padding:.3rem; overflow:hidden }
+.bracket-connector { position:relative; align-self:start; margin-left:var(--round-width); top:calc(1.5 * var(--slot-height)); width:calc((var(--advance-columns) - 1) * (var(--round-width) + var(--round-gap)) + var(--round-gap)); height:0; pointer-events:none; color:#829e8d; border-top:1px solid currentColor }
+.bracket-connector::after { content:''; position:absolute; right:0; top:0; height:calc(var(--advance-distance) * var(--slot-height)); border-right:1px solid currentColor }
+.bracket-connector.connector-up::after { top:auto; bottom:0 }
+#bracket-team-info { color:var(--ink); width:min(28rem,calc(100vw - 2rem)); border:1px solid var(--rule); border-radius:6px; padding:1.25rem }
+#bracket-team-info::backdrop { background:#102d2866 }
+#bracket-team-info dl { display:grid; grid-template-columns:auto 1fr; gap:.4rem .8rem }
+#bracket-team-info dd { margin:0 }
+@media (max-width: 600px) { .sheet-tools {grid-template-columns:1fr} .bracket-grid {--round-width:11.5rem} }
+@media print {
+  .matchup-section-heading,.bracket-round { break-after:avoid }
+  .bracket-scroll { overflow:visible }
+  .bracket-grid { --round-width:1.55in; --round-gap:.18in; --slot-height:.19in; break-inside:avoid }
+  .bracket-matchup { grid-template-rows:repeat(2,1fr) }
+  .bracket-pick { font-size:8pt }
+  .bracket-team { grid-template-columns:1fr }
+  .print-blank .bracket-pick[data-feed] > * { visibility:hidden }
+  .print-blank .bracket-pick { color:black; background:white; box-shadow:none }
+}
