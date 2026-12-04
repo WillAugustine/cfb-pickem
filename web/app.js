@@ -182,15 +182,13 @@ function admin() {
   const tabs='<nav class="commissioner-tabs" aria-label="Commissioner sections">'+
     '<a href="/admin" '+(!bracket?'aria-current="page"':'')+'><strong>Bowl games</strong><span>Schedule matchups and set lines</span></a>'+
     '<a href="/admin/bracket" '+(bracket?'aria-current="page"':'')+'><strong>Playoff bracket</strong><span>Set up rounds and advancement</span></a></nav>';
-  const search='<div class="import-panel"><label>Find college football games by date<input id="import-date" type="date"></label>'+
-    '<button type="button" class="secondary" data-action="search-games">Find games</button>'+
-    '<div id="import-results" aria-live="polite"></div></div>';
   const seasonImport='<div class="import-panel gap"><label>CFBD season<input id="cfbd-year" type="number" min="2000" max="2099" value="'+
-    (new Date().getFullYear()-(new Date().getMonth()<2?1:0))+'"></label><div class="tools">'+
+    (cfbdYear||new Date().getFullYear()-(new Date().getMonth()<2?1:0))+'"></label><div class="tools">'+
     (bracket?'<button type="button" data-action="preview-cfp">Preview CFBD bracket</button>'+
       '<button type="button" class="secondary" data-action="sample-cfp">Preview 2025 example</button>':
       '<button type="button" data-action="find-cfbd">Find CFBD bowl games</button>')+
-    '</div><div id="cfbd-results" aria-live="polite"></div></div>';
+    '</div><div id="cfbd-results" aria-live="polite">'+(bracket?'':seasonResults())+'</div>'+
+    '<p id="cfbd-line-status" role="status"></p></div>';
   const entry='<div id="game-drafts">'+draftForm({},bracket)+'</div>'+
     '<div class="tools gap"><button type="button" class="secondary" data-action="add-draft">Add another game</button>'+
     '<button type="button" class="secondary" data-action="duplicate-draft">Duplicate last game</button>'+
@@ -207,7 +205,7 @@ function admin() {
       '<button type="button" class="secondary" data-final-game="'+esc(game.id)+'">Find CFBD final</button>','Save final score')+'</div>';
   }).join('');
   return '<div class="commissioner-heading">'+heading('Commissioner')+tabs+'</div>'+
-    panel(bracket?'Create playoff matchup':'Schedule bowl games', (bracket?'':search)+seasonImport+entry)+
+    panel(bracket?'Create playoff matchup':'Schedule bowl games', seasonImport+entry)+
     panel('Matchup details',edits||'Add a game to edit its details.')+
     panel('Record results',results||'Results open at kickoff.');
 }
@@ -360,8 +358,6 @@ document.addEventListener('click',event=>{
     kind:button.dataset.kind,sheet:state.sheet?.id});
   if(button.dataset.action==='auth'){registering=!registering;render()}
   if(button.dataset.action==='logout') mutate('logout',{});
-  if(button.dataset.action==='search-games') searchGames();
-  if(button.dataset.importIndex!==undefined) populateGame(Number(button.dataset.importIndex));
   if(['preview-cfp','sample-cfp','find-cfbd'].includes(button.dataset.action))showCfbd(button.dataset.action);
   if(button.dataset.action==='save-cfp'&&cfpPreview)mutate('cfbd/bracket',cfpPreview);
   if(button.dataset.cfbdIndex!==undefined)selectCfbdGame(Number(button.dataset.cfbdIndex));
@@ -486,14 +482,19 @@ async function saveDrafts(){
     status.textContent=(completed?completed+' saved. ':'')+error.message;
   }finally{busy=false}
 }
-let importGames=[];
-let cfbdGames=[],cfpPreview=null,importRevision=0,linesRevision=0;
+let cfbdGames=null,cfbdYear='',cfpPreview=null,importRevision=0,linesRevision=0;
 const draftLines=new WeakMap();
 async function cfbdRequest(path){
   const response=await fetch('/api/cfbd/'+path);
   const data=await response.json();
   if(!response.ok)throw Error(data.error||'CFBD request failed.');
   return data;
+}
+function seasonResults(){
+  if(!cfbdGames)return '';
+  return cfbdGames.map((game,index)=>'<div class="import-row"><span>'+esc(game.bowl)+
+        ' · '+esc(game.kickoff?eastern.format(game.kickoff):'Kickoff TBD')+'</span><button type="button" data-cfbd-index="'+
+        index+'">Use in form</button></div>').join('')||'No bowl games were returned for that season.';
 }
 async function showCfbd(action){
   const revision=++importRevision;
@@ -507,9 +508,8 @@ async function showCfbd(action){
       const data=await cfbdRequest('games?year='+encodeURIComponent(year));
       if(revision!==importRevision)return;
       cfbdGames=data.games;
-      output.innerHTML=cfbdGames.map((game,index)=>'<div class="import-row"><span>'+esc(game.bowl)+
-        ' · '+esc(game.kickoff?eastern.format(game.kickoff):'Kickoff TBD')+'</span><button type="button" data-cfbd-index="'+
-        index+'">Use in form</button></div>').join('')||'No bowl games were returned for that season.';
+      cfbdYear=year;
+      output.innerHTML=seasonResults();
       return;
     }
     const data=await cfbdRequest('bracket?year='+encodeURIComponent(year)+(sample?'&sample=1':''));
@@ -533,9 +533,9 @@ async function showCfbd(action){
   }catch(error){if(revision===importRevision)output.textContent=error.message}
 }
 async function selectCfbdGame(index){
-  const game=cfbdGames[index];
+  const game=cfbdGames?.[index];
   if(!game)return;
-  const output=document.querySelector('#cfbd-results');
+  const output=document.querySelector('#cfbd-line-status');
   const draft=fillGame(game);
   const revision=linesRevision;
   output.textContent='Game filled. Looking up available lines…';
@@ -579,26 +579,6 @@ async function prefillFinal(button){
     status.textContent='CFBD final filled. Review and save the score.';
   }catch(error){status.textContent=error.message}
   finally{button.disabled=false}
-}
-async function searchGames(){
-  const day=document.querySelector('#import-date').value;
-  const results=document.querySelector('#import-results');
-  results.textContent='Searching college football games…';
-  try{
-    const response=await fetch('/api/import-games?date='+encodeURIComponent(day));
-    const data=await response.json();
-    if(!response.ok)throw Error(data.error||'Search failed.');
-    importGames=data.games;
-    results.innerHTML=importGames.length?importGames.map((game,index)=>
-      '<div class="import-row"><span>'+esc(game.bowl||game.away+' vs '+game.home)+' · '+
-      esc(eastern.format(game.kickoff))+'</span><button type="button" data-import-index="'+index+
-      '">Use in form</button></div>').join(''):'No games found for this date.';
-    if(data.recordsNotice)results.insertAdjacentHTML('afterbegin','<p>'+esc(data.recordsNotice)+'</p>');
-  }catch(error){results.textContent=error.message}
-}
-function populateGame(index){
-  const game=importGames[index];
-  if(game)fillGame(game);
 }
 function fillGame(game){
   linesRevision++;
