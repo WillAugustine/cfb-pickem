@@ -130,7 +130,7 @@ function lineFields(game={}) {
     (game.home_spread>0?'selected':'')+'>Away</option><option value="home" '+
     (game.home_spread<0?'selected':'')+'>Home</option></select></label>'+
     '<label>Spread (points)<input type="number" name="spreadPoints" min="0.5" max="500" step="0.5" value="'+
-    esc(Math.abs(game.home_spread??''))+'"></label></div>'+
+    esc(game.home_spread==null?'':Math.abs(game.home_spread))+'"></label></div>'+
     '<div class="line-total"><label>Total points line<input type="number" name="total" min="0.5" max="500" step="0.5" value="'+
     esc(game.total_line)+'"></label></div><div class="form-row line-moneyline">'+moneylineFields(game)+'</div></fieldset>';
 }
@@ -381,10 +381,14 @@ function syncDraft(form){
     moneyline.hidden=kind!=='Money Line';
     moneyline.querySelectorAll('input').forEach(input=>input.disabled=moneyline.hidden);
   }
-  if(spread)spread.hidden=kind!=='Spreads';
-  if(total)total.hidden=kind!=='Over/Under';
-  for(const input of spread?.querySelectorAll('input')||[])input.required=kind==='Spreads';
-  for(const input of total?.querySelectorAll('input')||[])input.required=kind==='Over/Under';
+  for(const [fields,active] of [[spread,kind==='Spreads'],[total,kind==='Over/Under']]){
+    if(!fields)continue;
+    fields.hidden=!active;
+    for(const input of fields.querySelectorAll('input, select')){
+      input.disabled=!active;
+      input.required=active;
+    }
+  }
 }
 function addDraft(copy,sourceForm){
   const container=document.querySelector('#game-drafts');
@@ -422,8 +426,17 @@ function kickoffTimestamp(data){
 async function saveDrafts(){
   if(busy)return;
   const forms=[...document.querySelectorAll('#game-drafts form')];
-  if(!forms.every(form=>form.reportValidity()))return;
+  for(const [index,form] of forms.entries()){
+    syncDraft(form);
+    const invalid=form.querySelector(':invalid');
+    if(!invalid)continue;
+    const label=invalid.labels?.[0]?.textContent.trim()||'this field';
+    status.textContent='Game '+(index+1)+' · '+label+' · '+invalid.validationMessage;
+    invalid.reportValidity();
+    return;
+  }
   busy=true;
+  status.textContent='Saving games…';
   let completed=0;
   try{
     for(const form of forms){
