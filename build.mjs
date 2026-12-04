@@ -2,6 +2,8 @@ import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
 const files={'/':'index.html','/app.js':'app.js','/style.css':'style.css'};
 export const assets=Object.fromEntries(Object.entries(files).map(([url,file])=>[url,readFileSync('web/'+file,'utf8')]));
+assets['/fonts/Graduate-Regular.ttf']=readFileSync('web/fonts/Graduate-Regular.ttf','base64');
+assets['/fonts/OFL.txt']=readFileSync('web/fonts/OFL.txt','utf8');
 mkdirSync('dist/server',{recursive:true});
 const handler=stripTypeScriptTypes(readFileSync('handler.ts','utf8'));
 writeFileSync('dist/server/index.js','const assets='+JSON.stringify(assets)+';\n'+handler);

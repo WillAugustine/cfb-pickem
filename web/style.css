@@ -1,3 +1,10 @@
+@font-face {
+  font-family: Graduate;
+  src: url('/fonts/Graduate-Regular.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
 :root {
   color-scheme: light;
   --ink: #192c26;
@@ -6,6 +13,7 @@
   --rule: #cbd4cc;
   --muted: #4e6057;
   --serif: Georgia, Cambria, serif;
+  --varsity: Graduate, Rockwell, Georgia, serif;
 }
 * { box-sizing: border-box }
 body { margin: 0; color: var(--ink); background: var(--paper); font: 1rem/1.55 "Segoe UI", system-ui, sans-serif }
@@ -15,7 +23,7 @@ button, input, select { font: inherit }
 header { background: #fff; border-top: 4px solid var(--pine); border-bottom: 1px solid var(--rule) }
 .bar, nav, .tools, .sectionhead, .row { display: flex; align-items: center; gap: 1rem }
 .bar { min-height: 4.25rem; gap: 3rem }
-.brand { font: 1.55rem/1 var(--serif); color: var(--ink); white-space: nowrap }
+.brand { font: 400 1.25rem/1.2 var(--varsity); color: var(--pine); text-transform: uppercase; white-space: nowrap }
 header a, .button { text-decoration: none }
 nav { gap: 1.6rem }
 nav a { color: var(--muted); padding: .6rem 0 }
@@ -32,7 +40,8 @@ button:disabled { cursor: default }
 :focus-visible { outline: 3px solid #ae6514; outline-offset: 3px }
 h1, h2, h3, p { margin: 0 }
 h1, h2 { font-family: var(--serif); font-weight: 400; line-height: 1.13 }
-h1 { font-size: clamp(2.6rem, 6vw, 4.7rem); letter-spacing: -.035em }
+h1 { font: 400 clamp(1.9rem, 5vw, 3.75rem)/1.13 var(--varsity); text-transform: uppercase }
+.masthead h1 { font-size: clamp(2.1rem, 6.4vw, 4.65rem); color: var(--pine); text-shadow: 1px 1px var(--paper), 2px 2px #a78956 }
 h2 { font-size: clamp(1.55rem, 3vw, 2rem) }
 h3 { font-size: 1.12rem; font-weight: 600; line-height: 1.35 }
 .masthead { display: grid; grid-template-columns: 2fr 1fr; align-items: center; gap: 3rem; padding: clamp(2rem, 5vw, 4.25rem) 0; border-bottom: 2px solid var(--ink); margin-bottom: 2rem }
@@ -46,7 +55,7 @@ h3 { font-size: 1.12rem; font-weight: 600; line-height: 1.35 }
 .panel { margin-bottom: 1.25rem; padding: 1.5rem; background: white; border: 1px solid var(--rule); border-radius: 5px }
 .panel > h2:first-child { margin-bottom: 1rem }
 .scoreboard { background: #15352b; color: #fff; border-color: #15352b; border-top: 4px solid #b79252 }
-.scoreboard > h2:first-child { margin-bottom: .2rem }
+.scoreboard > h2:first-child { margin-bottom: .2rem; font: 400 clamp(1.25rem, 2.5vw, 1.75rem)/1.25 var(--varsity); text-transform: uppercase }
 .scoreboard small, .scoreboard th { color: #c4d5ca }
 .scoreboard table { margin-top: .8rem }
 .rules, small, .muted { color: var(--muted) }

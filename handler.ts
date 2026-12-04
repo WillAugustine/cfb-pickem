@@ -17,6 +17,11 @@ export default {async fetch(request:Request,env:Env){
   if(!path.startsWith('/api/')){
     const key=['/','/login','/groups','/sheets','/standings','/admin','/create'].includes(path)?'/':path;
     if(!Object.hasOwn(assets,key))return new Response('Page not found',{status:404});
+    if(key==='/fonts/Graduate-Regular.ttf'){
+      const bytes=Uint8Array.from(atob(assets[key]),char=>char.charCodeAt(0));
+      return new Response(bytes,{headers:{'Content-Type':'font/ttf','Cache-Control':'public, max-age=86400'}});
+    }
+    if(key==='/fonts/OFL.txt')return new Response(assets[key],{headers:{'Content-Type':'text/plain; charset=utf-8'}});
     return new Response(assets[key],{headers:{'Content-Type':key==='/'?'text/html; charset=utf-8':key.endsWith('css')?'text/css':'text/javascript','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'"}})
   }
   const query=(sql:string,...args:unknown[])=>env.DB.prepare(sql).bind(...args);
