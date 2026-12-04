@@ -1,11 +1,26 @@
 declare const assets: Record<string,string>;
 type Statement={bind(...values:unknown[]):Statement,first():Promise<any>,all():Promise<{results:any[]}>,run():Promise<{meta:{changes:number}}>};
-type Env={DB:{prepare(sql:string):Statement,batch(queries:Statement[]):Promise<unknown>},ADMIN_SETUP_KEY?:string,SPORTS_API_KEY?:string};
+type Env={DB:{prepare(sql:string):Statement,batch(queries:Statement[]):Promise<unknown>},ADMIN_SETUP_KEY?:string,SPORTS_API_KEY?:string,CFBD_API_KEY?:string};
 const hex=(bytes:ArrayBuffer)=>Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
 const random=()=>crypto.randomUUID();
 const json=(data:unknown,status=200,extra={})=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store',...extra}});
 function fail(message:string,status=400):never{throw new Response(message,{status})}
 const clean=(value:unknown,max=80)=>typeof value==='string' && value.trim().length<=max?value.trim():'';
+type RecordLine={wins:number,losses:number,ties:number};
+type TeamRecord={team:string,conference:string,classification:string,total:RecordLine,conferenceGames:RecordLine};
+const schoolKey=(name:string)=>name.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+function importTeam(team:any, records:TeamRecord[]){
+  const fullName=clean(team?.name);
+  const school=clean(team?.school)||clean(team?.location);
+  const name=schoolKey(school||fullName);
+  const record=records.find(entry=>schoolKey(entry.team)===name)||
+    records.find(entry=>name.startsWith(schoolKey(entry.team)+' '));
+  const format=(line?:RecordLine)=>line&&Number.isInteger(line.wins)&&Number.isInteger(line.losses)
+    ? [line.wins,line.losses,...(line.ties?[line.ties]:[])].join('-'):'';
+  return {name:record?.team||school||(fullName.endsWith(' '+clean(team?.mascot))?
+    fullName.slice(0,-clean(team.mascot).length-1):fullName),
+    conference:record?.conference||'',record:format(record?.total),conferenceRecord:format(record?.conferenceGames)};
+}
 async function hash(password:string,salt:string){
   const enc=new TextEncoder();
   const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);
@@ -41,11 +56,31 @@ export default {async fetch(request:Request,env:Env){
     if(!response.ok)fail('Sports schedule returned '+response.status+'. Check the API plan or try another date.',502);
     const payload=await response.json();
     const events=Array.isArray(payload.data)?payload.data:[];
-    return json({games:events.map((event:any)=>({
-      bowl:clean(event.name,80),away:clean(event.awayTeam?.name,80),home:clean(event.homeTeam?.name,80),
+    const records:TeamRecord[]=[];
+    let recordsNotice='';
+    if(events.length){
+      if(!env.CFBD_API_KEY)recordsNotice='Set CFBD_API_KEY on the server to fill school names and records.';
+      else try{
+        const month=Number(day.slice(5,7));
+        const season=Number(day.slice(0,4))-(month<=2?1:0);
+        const reply=await fetch('https://api.collegefootballdata.com/records?year='+season,
+          {headers:{Authorization:'Bearer '+env.CFBD_API_KEY},signal:AbortSignal.timeout(5000)});
+        if(!reply.ok)throw Error('CFBD records unavailable');
+        const rows=await reply.json();
+        if(!Array.isArray(rows))throw Error('Unexpected CFBD response');
+        records.push(...rows.filter(row=>typeof row?.team==='string'&&schoolKey(row.team))
+          .sort((a,b)=>schoolKey(b.team).length-schoolKey(a.team).length));
+      }catch{recordsNotice='CFBD records are unavailable. Review the team names and enter records manually.'}
+    }
+    return json({recordsNotice,games:events.map((event:any)=>{
+      const away=importTeam(event.awayTeam,records),home=importTeam(event.homeTeam,records);
+      return {
+      bowl:clean(event.name,80),away:away.name,home:home.name,
+      awayConference:away.conference,awayRecord:away.record,awayConferenceRecord:away.conferenceRecord,
+      homeConference:home.conference,homeRecord:home.record,homeConferenceRecord:home.conferenceRecord,
       kickoff:Date.parse(event.date||event.startTime||event.startDate||''),
       location:[event.venue?.name,event.venue?.city,event.venue?.state].filter(Boolean).join(', ')
-    })).filter((game:any)=>game.away&&game.home&&Number.isFinite(game.kickoff))});
+    }}).filter((game:any)=>game.away&&game.home&&Number.isFinite(game.kickoff))});
   }
   if(request.method==='GET' && path==='/api/state'){
     const games=(await query('SELECT * FROM games ORDER BY kickoff,id').all()).results;

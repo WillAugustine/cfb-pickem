@@ -25,6 +25,8 @@ Commissioner Games at `/admin` creates Money Line, Over/Under, and Spread games.
 
 Existing group sheets and saved picks carry over as separate entries in the single league. Each migrated sheet keeps its former group name.
 
+Set `CFBD_API_KEY` alongside `SPORTS_API_KEY` in the server environment to enrich Find games results with school names, conferences, and overall and conference records. January and February bowls use the prior season year. Rankings are entered manually. American moneyline odds are informational.
+
 Local records are in `data/pickem.sqlite`. The local server listens on loopback by default. Game entry and results are manual. No sports feed or paid subscription is required.
 
 ## Hosting

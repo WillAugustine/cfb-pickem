@@ -474,6 +474,7 @@ async function searchGames(){
       '<div class="import-row"><span>'+esc(game.bowl||game.away+' vs '+game.home)+' · '+
       esc(eastern.format(game.kickoff))+'</span><button type="button" data-import-index="'+index+
       '">Use in form</button></div>').join(''):'No games found for this date.';
+    if(data.recordsNotice)results.insertAdjacentHTML('afterbegin','<p>'+esc(data.recordsNotice)+'</p>');
   }catch(error){results.textContent=error.message}
 }
 function populateGame(index){
@@ -481,7 +482,8 @@ function populateGame(index){
   if(!game||!form)return;
   for(const [field,value] of Object.entries(game)){
     if(field==='kickoff')continue;
-    if(form.elements.namedItem(field))form.elements.namedItem(field).value=value||'';
+    const input=form.elements.namedItem(field);
+    if(input){input.value=value??'';input.dispatchEvent(new Event('input',{bubbles:true}));}
   }
   const date=new Date(game.kickoff);
   const pieces=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',
