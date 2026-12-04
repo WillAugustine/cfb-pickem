@@ -1,6 +1,8 @@
 # Bowl Board
 
-A college football bowl pick'em site for a single league. An account can create multiple named sheets. Select a team to save a pick immediately. The server locks each game at kickoff and awards one point per correct pick. Tied scores share a rank. Possible points remaining counts saved picks in games without a recorded winner.
+A college football bowl pick'em site for a single league. An account can create multiple named sheets. The server locks picks at each game's kickoff. Money Line and CFP winners are worth 2 points. Over/Under games award 2 points for the winner and 1 point for the total. Spreads award 2 points for picking the side that covers. A total or spread that lands exactly on the line earns zero points. Possible points remaining counts saved picks that can still score.
+
+After the CFP final, sheets tied on points are ranked by the sum of the absolute errors on their winning and losing score guesses. A sheet with a guess ranks ahead of an equally scored sheet without one. Equal errors share a rank. Score guesses lock at championship kickoff.
 
 ## Run locally
 
@@ -9,9 +11,9 @@ Install Node.js 24 LTS, open a terminal in the repository and run `npm start`. V
 1. Sign up with a username and a password of at least 12 characters.
 2. Open My sheets and create a named entry. All signed-in players use the same league.
 3. To become the local commissioner, run `npm run admin -- "Your username"` in the repository after registering. Open Commissioner in the footer to add bowl matchups and kickoff times.
-4. On the Commissioner page, assign each game to a section and add a fun fact for each team. Use Matchup details to edit these later. Section names organize winner picks.
+4. On the Commissioner page, assign each game to a section and add a fun fact for each team. Over/Under requires a total line. Spreads require a signed home-team line. For the CFP, create earlier games first, then link each advancing team to its feeder game. Mark the championship to enable the score tiebreaker.
 5. Select a sheet and make your picks. Use Print blank sheet or Print saved sheet, then choose Save as PDF for a US Letter copy.
-6. Enter the winner after kickoff on the Commissioner page. League standings update when players open or refresh the page.
+6. Enter both final scores after kickoff on the Commissioner page. For CFP games, record feeder results first. To grade an older spread or total that only has a winner, enter both final scores.
 
 Existing group sheets and saved picks carry over as separate entries in the single league. Each migrated sheet keeps its former group name.
 

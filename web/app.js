@@ -25,19 +25,36 @@ async function refresh() {
 }
 
 function matchup(game, interactive) {
-  const selected = interactive ? state.picks.find(pick => pick.game === game.id)?.side : null;
+  const pick = interactive ? state.picks.find(entry => entry.game === game.id) : null;
   const locked = game.kickoff <= Date.now() || game.winner;
   const teams = ['away','home'].map(side => {
-    const chosen = selected === side;
+    const slot = state.slots[game.id][side];
+    const source = state.games.find(entry=>entry.id===game[side+'_source']);
+    const projected = source && state.picks.find(entry=>entry.game===source.id);
+    const names = slot.actual ? [slot.actual] : [...slot.viable];
+    if (pick?.team && slot.teams.includes(pick.team) && !names.includes(pick.team)) names.push(pick.team);
     const fact = game[side+'_fact'];
-    return '<div class="team"><button class="'+(chosen?'chosen':'secondary')+'" aria-pressed="'+chosen+
-      '" data-game="'+esc(game.id)+'" data-side="'+side+'" '+(!interactive||locked?'disabled':'')+'>'+
-      esc(game[side])+(game.winner===side?' <span class="noprint">· Winner</span>':'')+'</button>'+
+    const spread = game.home_spread===null ? '' : (side==='home'?game.home_spread:-game.home_spread);
+    const teams = names.map(name=>{
+      const chosen = pick?.team ? pick.team===name : pick?.side===side;
+      const line = spread==='' ? '' : ' '+(spread>0?'+':'')+spread;
+      const disabled = !interactive || locked || !slot.viable.includes(name);
+      return '<button class="'+(chosen?'chosen':'secondary')+'" aria-pressed="'+Boolean(chosen)+
+        '" data-game="'+esc(game.id)+'" data-side="'+side+'" data-team="'+esc(name)+'" '+(disabled?'disabled':'')+'>'+
+        esc(name)+line+(game[side+'_score']!==null && name===slot.actual?' · '+game[side+'_score']:'')+'</button>';
+    }).join('');
+    return '<div class="team">'+(source?'<small>Winner of '+esc(source.bowl)+
+      (projected?.team?' · Your pick: '+esc(projected.team):'')+'</small>':'')+teams+
       (fact?'<small class="team-fact">'+esc(fact)+'</small>':'')+'</div>';
   }).join('');
+  const totalPick=interactive?state.totals.find(entry=>entry.game===game.id):null;
+  const total=game.total_line===null?'':'<div class="gap"><strong>Total '+game.total_line+'</strong><div class="choices">'+
+    ['over','under'].map(side=>'<button class="'+(totalPick?.side===side?'chosen':'secondary')+'" aria-pressed="'+
+      (totalPick?.side===side)+'" data-game="'+esc(game.id)+'" data-kind="total" data-side="'+side+'" '+
+      (!interactive||locked?'disabled':'')+'>'+(side==='over'?'Over':'Under')+'</button>').join('')+'</div></div>';
   return '<article class="game"><div class="row"><h4>'+esc(game.bowl)+'</h4>'+
     '<span class="tag noprint">'+(game.winner?'Final':locked?'Locked':'Open')+'</span></div>'+
-    '<small>'+esc(eastern.format(game.kickoff))+'</small><div class="choices">'+teams+'</div></article>';
+    '<small>'+esc(eastern.format(game.kickoff))+'</small><div class="choices">'+teams+'</div>'+total+'</article>';
 }
 
 function schedule(interactive) {
@@ -48,21 +65,23 @@ function schedule(interactive) {
     grouped.get(game.section).push(game);
   }
   return [...grouped].filter(([,games]) => games.length).map(([name,games]) =>
-    '<section class="matchup-section"><h3>'+esc(name)+'</h3>'+
+    '<section class="matchup-section"><h3>'+esc(name)+'</h3><p class="muted">'+(
+      name==='Over/Under'?'Pick the winner for 2 points and the total for 1 point.':
+      name==='Spreads'?'Pick the team to cover for 2 points.':
+      name==='College Football Playoffs'?'Pick the team that advances for 2 points per game.':
+      'Pick the outright winner for 2 points.')+'</p>'+
     games.map(game => matchup(game, interactive)).join('')+'</section>').join('');
 }
 
 function board() {
-  let rank = 0;
-  const rows = state.ranks.map((entry,index) => {
-    if (index === 0 || entry.points !== state.ranks[index-1].points) rank = index+1;
-    return '<tr><td>'+rank+'</td><td>'+esc(entry.name)+'<small class="team-fact">'+esc(entry.owner)+
+  const rows = state.ranks.map(entry => {
+    return '<tr><td>'+entry.rank+'</td><td>'+esc(entry.name)+'<small class="team-fact">'+esc(entry.owner)+
       '</small></td><td class="digits">'+entry.points+'</td><td class="digits">'+entry.remaining+'</td></tr>';
   }).join('');
   const content = rows
     ? '<table><thead><tr><th scope="col">Rank</th><th scope="col">Sheet</th><th scope="col">Pts</th>'+
       '<th scope="col">Possible points remaining</th></tr></thead><tbody>'+rows+'</tbody></table>'+
-      '<small>Remaining points count saved picks in games without a recorded winner.</small>'
+      '<small>Remaining points count saved picks that can still earn points. Ties use the combined error on the championship score guess.</small>'
     : '<p class="gap">'+(state.user?'Sheets appear after their first saved pick.':'Sign in to see league standings.')+'</p>';
   return '<section class="panel scoreboard"><h2>Scoreboard</h2>'+content+'</section>';
 }
@@ -81,7 +100,10 @@ function detailsFields(game={}) {
     esc(game.section||'Money Line')+'" required></label>';
   const facts = ['away','home'].map(side => '<label>'+esc(game[side]||(side==='away'?'Visiting team':'Home team'))+
     ' fun fact<textarea name="'+side+'Fact" maxlength="400" rows="2">'+esc(game[side+'_fact'])+'</textarea></label>');
-  return section+facts.join('');
+  const lines = '<label>Over/Under line<input type="number" step="0.5" min="0.5" max="500" name="total" value="'+
+    esc(game.total_line)+'"></label><label>Home-team spread (negative when favored)<input type="number" step="0.5" min="-500" max="500" name="spread" value="'+
+    esc(game.home_spread)+'"></label>';
+  return section+lines+facts.join('');
 }
 
 function gameId(game) {
@@ -93,16 +115,40 @@ function admin() {
   if (!state.user.admin) return title+panel('Admin access',
     form('claim',field('Commissioner setup key','key','password'),'Enable admin access'));
   const sectionList = '<datalist id="sheet-sections">'+sections.map(name=>'<option value="'+esc(name)+'"></option>').join('')+'</datalist>';
-  const addGame = form('game',field('Bowl name','bowl')+field('Visiting team','away')+field('Home team','home')+
-    field('Kickoff in your local time','kickoff','datetime-local')+detailsFields(),'Add game');
+  const feederOptions=state.games.filter(game=>game.section==='College Football Playoffs'&&!game.championship)
+    .map(game=>'<option value="'+esc(game.id)+'">'+esc(game.bowl)+'</option>').join('');
+  const slotField=(side,label)=>'<label>'+label+' <input name="'+side+'" maxlength="80"></label>'+
+    '<label>Or '+label.toLowerCase()+' from an earlier playoff game<select name="'+side+'Source"><option value="">Choose a fixed team</option>'+
+    feederOptions+'</select></label>';
+  const addGame = form('game',field('Bowl name','bowl')+slotField('away','Visiting team')+slotField('home','Home team')+
+    field('Kickoff in your local time','kickoff','datetime-local')+detailsFields()+
+    '<label class="check-label"><input type="checkbox" name="championship"> CFP championship and score tiebreaker</label>','Add game');
   const edits = state.games.map(game => '<details><summary>'+esc(game.bowl)+'</summary>'+
     form('game-details',gameId(game)+detailsFields(game),'Save details')+'</details>').join('');
   const results = state.games.filter(game=>game.kickoff<=Date.now()).map(game=>{
-    const teams = ['away','home'].map(side=>'<option value="'+side+'" '+(game.winner===side?'selected':'')+'>'+esc(game[side])+'</option>');
-    return form('result',gameId(game)+'<label>'+esc(game.bowl)+'<select name="side">'+teams.join('')+'</select></label>','Save winner');
+    const slots=state.slots[game.id];
+    if(!slots.away.actual||!slots.home.actual)return '<p class="gap">'+esc(game.bowl)+' awaits earlier playoff results.</p>';
+    const scores=['away','home'].map(side=>field(esc(slots[side].actual)+' final score',side,'number',
+      'min="0" max="500" step="1" value="'+esc(game[side+'_score'])+'"')).join('');
+    return '<div class="gap"><h3>'+esc(game.bowl)+'</h3>'+form('result',gameId(game)+scores,'Save final score')+'</div>';
   }).join('');
   return title+sectionList+panel('Schedule a bowl',addGame)+panel('Matchup details',edits||'Add a game to edit its details.')+
     panel('Record results',results||'Results open at kickoff.');
+}
+
+function tiebreaker(sheet) {
+  const final = state.games.find(game=>game.championship);
+  if (!final) return '';
+  const guess = state.guess;
+  const print='<p class="printonly saved-score">Winner: '+esc(guess?.winning??'_____')+
+    ' &nbsp; Loser: '+esc(guess?.losing??'_____')+'</p><p class="printonly blank-score">Winner: _____ &nbsp; Loser: _____</p>';
+  const fields=field('Winning score','winning','number','min="0" max="500" value="'+esc(guess?.winning)+'"')+
+    field('Losing score','losing','number','min="0" max="500" value="'+esc(guess?.losing)+'"');
+  const control=sheet && final.kickoff>Date.now() && !final.winner
+    ? form('tiebreaker',fields,'Save score guess')
+    : '<p>'+(guess?'Your guess: '+guess.winning+'–'+guess.losing:'No score guess saved.')+'</p>';
+  return panel('Championship tiebreaker','<p>Guess the final score. Closest combined error wins a points tie.</p>'+
+    '<div class="noprint">'+control+'</div>'+print);
 }
 
 function sheetsPage() {
@@ -117,18 +163,19 @@ function sheetsPage() {
   return heading('My pick sheets')+'<div class="noprint">'+panel('Your sheets',select+create)+'</div>'+
     '<div class="sectionhead"><div class="saved-sheet-details">'+details+'</div><div class="blank-sheet-details printonly">'+
     '<h2>Blank pick sheet</h2><p>Sheet name: ____________________ &nbsp; Sheet owner: ____________________</p></div>'+print+'</div>'+
-    panel('Game picks','<p class="noprint muted">Each selection is saved to this sheet. Picks lock at kickoff.</p>'+schedule(Boolean(sheet)));
+    panel('Game picks','<p class="noprint muted">Each selection is saved to this sheet. Picks lock at kickoff.</p>'+schedule(Boolean(sheet)))+tiebreaker(sheet);
 }
 
 function home() {
   const upcoming = state.games.find(game=>game.kickoff>state.now && !game.winner);
-  const next = upcoming ? '<h2>'+esc(upcoming.bowl)+'</h2><p>'+esc(upcoming.away)+' vs. '+esc(upcoming.home)+
+  const next = upcoming ? '<h2>'+esc(upcoming.bowl)+'</h2><p>'+esc(state.slots[upcoming.id].away.actual||'TBD')+
+    ' vs. '+esc(state.slots[upcoming.id].home.actual||'TBD')+
     '</p><small>'+esc(eastern.format(upcoming.kickoff))+'</small>' : '<h2>Schedule pending</h2>';
   return '<section class="masthead"><div><span class="eyebrow">College football pick’em</span><h1>Bowl Board</h1>'+
     '<p>Your bowl picks and league standings.</p>'+(state.user?link('/sheets','Open my sheets'):link('/login','Sign in to play'))+
     '</div><aside class="next-game"><span class="eyebrow">Next kickoff</span>'+next+'</aside></section>'+
     '<div class="grid">'+panel('Bowl schedule',schedule(false))+'<aside>'+board()+
-    '<p class="rules">One point per correct winner. Picks lock at kickoff.</p></aside></div>';
+    '<p class="rules">Team picks are worth 2 points. Total picks are worth 1 point. Picks lock at kickoff.</p></aside></div>';
 }
 
 function render() {
@@ -170,7 +217,19 @@ document.addEventListener('submit',event=>{
   event.preventDefault();
   const form=event.target;
   const data=Object.fromEntries(new FormData(form));
-  if(form.dataset.op==='game') data.kickoff=new Date(data.kickoff).getTime();
+  const op=form.dataset.op;
+  if(op==='game'){
+    data.kickoff=new Date(data.kickoff).getTime();
+    data.championship=data.championship==='on';
+  }
+  for(const name of ['total','spread','winning','losing']){
+    if(name in data)data[name]=data[name]===''?null:Number(data[name]);
+  }
+  if(op==='result'){
+    data.away=data.away===''?null:Number(data.away);
+    data.home=data.home===''?null:Number(data.home);
+  }
+  if(op==='tiebreaker')data.sheet=state.sheet?.id;
   mutate(form.dataset.op,data);
 });
 document.addEventListener('change',event=>{
@@ -181,7 +240,8 @@ document.addEventListener('change',event=>{
 document.addEventListener('click',event=>{
   const button=event.target.closest('button');
   if(!button) return;
-  if(button.dataset.game) mutate('pick',{game:button.dataset.game,side:button.dataset.side,sheet:state.sheet?.id});
+  if(button.dataset.game) mutate('pick',{game:button.dataset.game,side:button.dataset.side,team:button.dataset.team,
+    kind:button.dataset.kind,sheet:state.sheet?.id});
   if(button.dataset.action==='auth'){registering=!registering;render()}
   if(button.dataset.action==='logout') mutate('logout',{});
   if(['print','print-blank'].includes(button.dataset.action)){

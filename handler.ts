@@ -32,12 +32,20 @@ export default {async fetch(request:Request,env:Env){
     const games=(await query('SELECT * FROM games ORDER BY kickoff,id').all()).results;
     const sheets=user?(await query('SELECT id,name FROM sheets WHERE uid=? ORDER BY name,id',user.id).all()).results:[];
     const sheet=sheets.find(entry=>entry.id===url.searchParams.get('sheet'))||sheets[0];
-    const picks=sheet?(await query('SELECT game,side FROM sheet_picks WHERE sheet=?',sheet.id).all()).results:[];
-    const ranks=user?(await query(`SELECT s.name,u.name AS owner,
-      SUM(CASE WHEN g.winner=p.side THEN 1 ELSE 0 END) AS points, SUM(CASE WHEN g.winner IS NULL THEN 1 ELSE 0 END) AS remaining
-      FROM sheets s JOIN users u ON u.id=s.uid JOIN sheet_picks p ON p.sheet=s.id
-      JOIN games g ON g.id=p.game GROUP BY s.id ORDER BY points DESC,s.name,u.name,s.id`).all()).results:[];
-    return json({user,sheets,sheet,games,picks,ranks,now})
+    const picks=sheet?(await query('SELECT game,side,team FROM sheet_picks WHERE sheet=?',sheet.id).all()).results:[];
+    const totals=sheet?(await query('SELECT game,side FROM total_picks WHERE sheet=?',sheet.id).all()).results:[];
+    const guess=sheet?await query('SELECT game,winning,losing FROM score_guesses WHERE sheet=?',sheet.id).first():null;
+    const rows=user?(await query(`WITH entries AS (
+      SELECT sheet,game,side,team,'team' AS kind FROM sheet_picks
+      UNION ALL SELECT sheet,game,side,NULL,'total' FROM total_picks
+    )
+    SELECT e.*,s.name,u.name AS owner,guess.winning AS guess_winning,guess.losing AS guess_losing,
+      MAX(final.away_score,final.home_score) AS actual_winning,MIN(final.away_score,final.home_score) AS actual_losing
+    FROM entries e JOIN sheets s ON s.id=e.sheet JOIN users u ON u.id=s.uid
+    LEFT JOIN score_guesses guess ON guess.sheet=s.id
+    LEFT JOIN games final ON final.id=guess.game AND final.championship=1`).all()).results:[];
+    const slots=bracketSlots(games);
+    return json({user,sheets,sheet,games,picks,totals,guess,slots:Object.fromEntries(slots),ranks:rankSheets(games,rows,slots),now})
   }
   if(request.method!=='POST')return json({error:'Unknown endpoint'},404);
   if(request.headers.get('Origin')!==url.origin || !request.headers.get('content-type')?.startsWith('application/json'))fail('Request origin rejected',403);
@@ -74,32 +82,90 @@ export default {async fetch(request:Request,env:Env){
     return json({sheet:id});
   }
   if(path==='/api/pick'){
-    if(!['away','home'].includes(b.side))fail('Choose a team.');
-    const saved=await query(`INSERT INTO sheet_picks (sheet,game,side)
-      SELECT s.id,g.id,? FROM sheets s JOIN games g ON g.id=?
+    const gameId=clean(b.game),sheetId=clean(b.sheet);
+    if(b.kind==='total'){
+      if(!['over','under'].includes(b.side))fail('Choose over or under.');
+      const saved=await query(`INSERT INTO total_picks (sheet,game,side)
+        SELECT s.id,g.id,? FROM sheets s JOIN games g ON g.id=?
+        WHERE s.id=? AND s.uid=? AND g.kickoff>? AND g.winner IS NULL AND g.total_line IS NOT NULL
+        ON CONFLICT(sheet,game) DO UPDATE SET side=excluded.side`,b.side,gameId,sheetId,user.id,Date.now()).run();
+      if(!saved.meta.changes)fail('This total is locked or unavailable.',409);
+      return json({ok:true});
+    }
+    const game=await query('SELECT * FROM games WHERE id=?',gameId).first();
+    if(!game)fail('Matchup not found.',404);
+    let side=b.side,team=null;
+    if(game.section===playoffSection){
+      const games=(await query('SELECT * FROM games').all()).results;
+      const slots=bracketSlots(games).get(gameId)!;
+      team=clean(b.team);
+      side=slots.away.viable.includes(team)?'away':slots.home.viable.includes(team)?'home':null;
+    }
+    if(!['away','home'].includes(side))fail('Choose an eligible team.');
+    const saved=await query(`INSERT INTO sheet_picks (sheet,game,side,team)
+      SELECT s.id,g.id,?,? FROM sheets s JOIN games g ON g.id=?
       WHERE s.id=? AND s.uid=? AND g.kickoff>? AND g.winner IS NULL
-      ON CONFLICT(sheet,game) DO UPDATE SET side=excluded.side`,
-      b.side,clean(b.game),clean(b.sheet),user.id,Date.now()).run();
+      ON CONFLICT(sheet,game) DO UPDATE SET side=excluded.side,team=excluded.team`,
+      side,team,gameId,sheetId,user.id,Date.now()).run();
     if(!saved.meta.changes)fail('This game is locked or the sheet is unavailable.',409);
     return json({ok:true})
+  }
+  if(path==='/api/tiebreaker'){
+    if(!validScore(b.winning)||!validScore(b.losing)||b.winning<=b.losing)fail('Enter a winning score higher than the losing score.');
+    const saved=await query(`INSERT INTO score_guesses (sheet,game,winning,losing)
+      SELECT s.id,g.id,?,? FROM sheets s CROSS JOIN games g
+      WHERE s.id=? AND s.uid=? AND g.championship=1 AND g.kickoff>? AND g.winner IS NULL
+      ON CONFLICT(sheet) DO UPDATE SET game=excluded.game,winning=excluded.winning,losing=excluded.losing`,
+      b.winning,b.losing,clean(b.sheet),user.id,Date.now()).run();
+    if(!saved.meta.changes)fail('The tiebreaker is locked or unavailable.',409);
+    return json({ok:true});
   }
   if(!user.admin)fail('Admin access required.',403);
   if(path==='/api/game'||path==='/api/game-details'){
     const section=clean(b.section,60)||'Money Line';
     const awayFact=clean(b.awayFact,400),homeFact=clean(b.homeFact,400);
-    if((b.awayFact?.trim()&&!awayFact)||(b.homeFact?.trim()&&!homeFact))fail('Keep each fact to 400 characters.');
+    if((typeof b.awayFact==='string'&&b.awayFact.trim()&&!awayFact)||(typeof b.homeFact==='string'&&b.homeFact.trim()&&!homeFact))fail('Keep each fact to 400 characters.');
+    const total=section==='Over/Under'?b.total:null,spread=section==='Spreads'?b.spread:null;
+    if(section==='Over/Under'&&(!validLine(total)||total<=0))fail('Enter a positive over/under line.');
+    if(section==='Spreads'&&!validLine(spread))fail('Enter the signed home-team spread.');
     if(path==='/api/game-details'){
-      const result=await query('UPDATE games SET section=?,away_fact=?,home_fact=? WHERE id=?',section,awayFact,homeFact,clean(b.game)).run();
-      if(!result.meta.changes)fail('Matchup not found.',404);
+      const result=await query(`UPDATE games SET section=?,away_fact=?,home_fact=?,total_line=?,home_spread=?
+        WHERE id=? AND (section=? AND total_line IS ? AND home_spread IS ? OR
+          kickoff>? AND winner IS NULL AND away_source IS NULL AND home_source IS NULL AND championship=0
+          AND NOT EXISTS (SELECT 1 FROM games next WHERE next.away_source=games.id OR next.home_source=games.id)
+          AND NOT EXISTS (SELECT 1 FROM sheet_picks p WHERE p.game=games.id)
+          AND NOT EXISTS (SELECT 1 FROM total_picks p WHERE p.game=games.id))`,
+        section,awayFact,homeFact,total,spread,clean(b.game),section,total,spread,now).run();
+      if(!result.meta.changes)fail('The matchup is unavailable or its scoring settings are locked.',409);
       return json({ok:true});
     }
     const bowl=clean(b.bowl),away=clean(b.away),home=clean(b.home),kickoff=Number(b.kickoff);
-    if(!bowl||!away||!home||away.toLowerCase()===home.toLowerCase()||!Number.isSafeInteger(kickoff)||kickoff<=now||kickoff>8640000000000000)fail('Enter a bowl, two different teams and a future kickoff.');
-    await query('INSERT INTO games (id,bowl,away,home,kickoff,section,away_fact,home_fact) VALUES(?,?,?,?,?,?,?,?)',random(),bowl,away,home,kickoff,section,awayFact,homeFact).run();return json({ok:true})
+    const awaySource=section===playoffSection?clean(b.awaySource)||null:null;
+    const homeSource=section===playoffSection?clean(b.homeSource)||null:null;
+    const championship=section===playoffSection&&b.championship===true?1:0;
+    if(!bowl||(!away&&!awaySource)||(!home&&!homeSource)||(!awaySource&&!homeSource&&away.toLowerCase()===home.toLowerCase())||!Number.isSafeInteger(kickoff)||kickoff<=now||kickoff>8640000000000000)fail('Enter a bowl, two different teams or playoff slots, and a future kickoff.');
+    if(awaySource&&awaySource===homeSource)fail('Choose different feeder games.');
+    for(const source of [awaySource,homeSource]){
+      if(source&&!await query('SELECT id FROM games WHERE id=? AND section=? AND kickoff<? AND championship=0',source,playoffSection,kickoff).first())fail('Select an earlier playoff matchup.');
+    }
+    const made=await query(`INSERT OR IGNORE INTO games
+      (id,bowl,away,home,kickoff,section,away_fact,home_fact,total_line,home_spread,away_source,home_source,championship)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,random(),bowl,away,home,kickoff,section,awayFact,homeFact,total,spread,awaySource,homeSource,championship).run();
+    if(!made.meta.changes)fail('A championship game is already configured.',409);
+    return json({ok:true})
   }
   if(path==='/api/result'){
-    if(!['away','home'].includes(b.side))fail('Choose a winner.');
-    if(!(await query('UPDATE games SET winner=? WHERE id=? AND kickoff<=?',b.side,clean(b.game),now).run()).meta.changes)fail('Results open at kickoff.');
+    if(!validScore(b.away)||!validScore(b.home)||b.away===b.home)fail('Enter two different non-negative final scores.');
+    const games=(await query('SELECT * FROM games').all()).results;
+    const game=games.find(entry=>entry.id===clean(b.game));
+    if(!game||game.kickoff>now)fail('Results open at kickoff.');
+    const slots=bracketSlots(games).get(game.id)!;
+    if(!slots.away.actual||!slots.home.actual)fail('Record the earlier playoff results first.');
+    const winner=b.away>b.home?'away':'home';
+    if(!(await query(`UPDATE games SET winner=?,away_score=?,home_score=? WHERE id=?
+      AND (winner IS NULL OR winner=? OR NOT EXISTS (
+        SELECT 1 FROM games next WHERE next.winner IS NOT NULL AND (next.away_source=games.id OR next.home_source=games.id)
+      ))`,winner,b.away,b.home,game.id,winner).run()).meta.changes)fail('Correct the dependent playoff result first.',409);
     return json({ok:true})
   }
   return json({error:'Unknown endpoint'},404)
