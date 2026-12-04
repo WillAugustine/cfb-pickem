@@ -41,6 +41,7 @@ export default {async fetch(request:Request,env:Env){
     return new Response(assets[key],{headers:{'Content-Type':key==='/'?'text/html; charset=utf-8':key.endsWith('css')?'text/css':'text/javascript','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'"}})
   }
   const query=(sql:string,...args:unknown[])=>env.DB.prepare(sql).bind(...args);
+  const kickoffs='SELECT kickoff FROM games UNION ALL SELECT kickoff FROM removed_kickoffs';
   const now=Date.now(),token=(request.headers.get('Cookie')||'').match(/(?:^|; *)session=([a-f0-9-]+)/)?.[1]||'';
   const user=await query('SELECT u.id,u.name,u.admin FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token=? AND s.expires>?',token,now).first();
   if(request.method==='GET'&&path.startsWith('/api/cfbd/')){
@@ -164,7 +165,17 @@ export default {async fetch(request:Request,env:Env){
     LEFT JOIN games final ON final.id=guess.game AND final.championship=1`).all()).results:[];
     const slots=bracketSlots(games);
     const payment=user?{venmo:'@WillAugustine64',last4:env.PAYMENT_VENMO_LAST4||'',address:env.PAYMENT_MAIL_ADDRESS||''}:null;
-    return json({user,sheets,sheet,games,picks,totals,guess,payment,sheetDeadline:games[0]?.kickoff??null,slots:Object.fromEntries(slots),ranks:rankSheets(games,rows,slots),now})
+    const ranks=rankSheets(games,rows,slots);
+    const rankBySheet=new Map(ranks.map(entry=>[entry.id,entry]));
+    for(const own of sheets){
+      const standings=rankBySheet.get(own.id);
+      own.points=standings?.points??0;
+      own.remaining=standings?.remaining??0;
+      own.rank=standings?.rank??null;
+    }
+    const deadline=await query(`SELECT MIN(kickoff) AS kickoff FROM (${kickoffs})`).first();
+    return json({user,sheets,sheet,games,picks,totals,guess,payment,sheetDeadline:deadline?.kickoff??null,
+      slots:Object.fromEntries(slots),ranks:ranks.map(({id,...entry})=>entry),now})
   }
   if(request.method!=='POST')return json({error:'Unknown endpoint'},404);
   if(request.headers.get('Origin')!==url.origin || !request.headers.get('content-type')?.startsWith('application/json'))fail('Request origin rejected',403);
@@ -194,9 +205,9 @@ export default {async fetch(request:Request,env:Env){
     if(!env.ADMIN_SETUP_KEY||env.ADMIN_SETUP_KEY.length<24||b.key!==env.ADMIN_SETUP_KEY)fail('Admin key rejected.',403);
     await query('UPDATE users SET admin=1 WHERE id=?',user.id).run();return json({ok:true})
   }
-  const sheetOpen='NOT EXISTS (SELECT 1 FROM games WHERE kickoff<=?)';
+  const sheetOpen=`NOT EXISTS (SELECT 1 FROM (${kickoffs}) WHERE kickoff<=?)`;
   if(['/api/sheet','/api/sheet-payment','/api/pick','/api/tiebreaker'].includes(path)
-    && await query('SELECT 1 FROM games WHERE kickoff<=? LIMIT 1',Date.now()).first())
+    && await query(`SELECT 1 FROM (${kickoffs}) WHERE kickoff<=? LIMIT 1`,Date.now()).first())
     fail('All sheets locked at the first kickoff.',409);
   if(path==='/api/sheet'||path==='/api/sheet-payment'){
     const method=b.paymentMethod;
@@ -285,6 +296,25 @@ export default {async fetch(request:Request,env:Env){
     return json({ok:true});
   }
   if(!user.admin)fail('Admin access required.',403);
+  if(path==='/api/game-remove'){
+    const id=clean(b.game);
+    if(await query('SELECT id FROM games WHERE away_source=? OR home_source=? LIMIT 1',id,id).first())
+      fail('Remove the later bracket matchups that depend on this game first.',409);
+    try{
+      const results=await env.DB.batch([
+        query('INSERT OR IGNORE INTO removed_kickoffs SELECT kickoff FROM games WHERE id=? AND kickoff<=?',id,Date.now()),
+        query('DELETE FROM score_guesses WHERE game=?',id),
+        query('DELETE FROM total_picks WHERE game=?',id),
+        query('DELETE FROM sheet_picks WHERE game=?',id),
+        query('DELETE FROM games WHERE id=?',id)
+      ]);
+      if(!results.at(-1)?.meta.changes)fail('Game not found.',404);
+    }catch(error){
+      if(error instanceof Response)throw error;
+      fail('Could not remove the game. Check for matchups that depend on it.',409);
+    }
+    return json({ok:true});
+  }
   if(path==='/api/cfbd/bracket'){
     const season=cfbdSeason(b.year);
     const games=cfbdBracket(await cfbdGet(env.CFBD_API_KEY,'/playoffs/cfp?year='+season));

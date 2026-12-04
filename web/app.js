@@ -224,9 +224,22 @@ function admin() {
     '<div class="tools gap"><button type="button" class="secondary" data-action="add-draft">Add another game</button>'+
     '<button type="button" class="secondary" data-action="duplicate-draft">Duplicate last game</button>'+
     '<button type="button" data-action="save-drafts">Save games</button></div>';
-  const games=state.games.filter(game=>(game.section==='College Football Playoffs')===bracket);
-  const edits=games.map(game=>'<details><summary>'+esc(game.bowl)+'</summary>'+
-    form('game-details',gameId(game)+editFields(game),'Save details')+'</details>').join('');
+  const games=state.games.filter(game=>(game.section===playoffSection)===bracket).sort((a,b)=>a.kickoff-b.kickoff);
+  const edits=games.map(game=>{
+    const slots=state.slots[game.id];
+    const team=side=>slots[side].actual||state.games.find(entry=>entry.id===game[side+'_source'])?.bowl||'TBD';
+    const teams=['away','home'].map(side=>slots[side].actual?team(side):
+      (game[side+'_source']?'Winner of ':'')+team(side)).join(' vs. ');
+    const line=game.home_spread!=null?'Home spread '+(game.home_spread>0?'+':'')+game.home_spread:
+      game.total_line!=null?'Total '+game.total_line:'';
+    const meta=[game.section,line,game.location,game.watch_on?'Watch on '+game.watch_on:''].filter(Boolean);
+    const status=game.winner?'Final':game.kickoff<=Date.now()?'Awaiting result':'Scheduled';
+    return '<article class="lineup-game"><div class="row"><div><h3>'+esc(game.bowl)+'</h3><strong>'+
+      esc(teams)+'</strong></div><span class="tag">'+status+'</span></div><p>'+
+      esc(eastern.format(game.kickoff))+'</p><small>'+meta.map(esc).join(' · ')+'</small>'+
+      '<details><summary>Edit game</summary>'+form('game-details',gameId(game)+editFields(game),'Save changes')+
+      '</details><button type="button" class="secondary remove-lineup" data-remove-game="'+esc(game.id)+'">Remove game</button></article>';
+  }).join('');
   const results=games.filter(game=>game.kickoff<=Date.now()).map(game=>{
     const slots=state.slots[game.id];
     if(!slots.away.actual||!slots.home.actual)return '<p class="gap">'+esc(game.bowl)+' awaits earlier playoff results.</p>';
@@ -237,7 +250,7 @@ function admin() {
   }).join('');
   return '<div class="commissioner-heading">'+heading('Commissioner')+tabs+'</div>'+
     panel(bracket?'Create playoff matchup':'Schedule bowl games', seasonImport+entry)+
-    panel('Matchup details',edits||'Add a game to edit its details.')+
+    panel(bracket?'Playoff lineup':'Scheduled game lineup',edits||'Saved games will appear here in kickoff order.')+
     panel('Record results',results||'Results open at kickoff.');
 }
 
@@ -304,8 +317,11 @@ function sheetsPage(){
   const sheetCards=sheets.map(entry=>{
     const remaining=missing(entry);
     const message=!count?'Schedule pending':remaining?remaining+' pick'+(remaining===1?'':'s')+' missing':'All picks complete';
+    const stat=(label,value)=>'<span><strong>'+value+'</strong><small>'+label+'</small></span>';
     return '<button type="button" class="sheet-select secondary" data-sheet-select="'+esc(entry.id)+'" aria-pressed="'+
-      (entry.id===sheet?.id)+'"><strong>'+esc(entry.name)+'</strong><span class="'+(remaining?'pick-warning':'muted')+'">'+
+      (entry.id===sheet?.id)+'"><strong>'+esc(entry.name)+'</strong><span class="sheet-card-stats">'+
+      stat('Points',entry.points)+stat('Remaining',entry.remaining)+stat('Rank',entry.rank==null?'—':'#'+entry.rank)+'</span>'+
+      '<span class="'+(remaining?'pick-warning':'muted')+'">'+
       message+'</span><small>'+esc(paymentLabel(entry))+'</small></button>';
   }).join('');
   const create=form('sheet',field('Sheet name','name','text',
@@ -597,11 +613,14 @@ function render() {
   else if (path==='/standings') main.innerHTML=heading('Standings')+board();
   else {
     const bracketScroll=main.querySelector('.bracket-scroll')?.scrollLeft||0;
+    const sheetScroll=main.querySelector('.sheet-card-list')?.scrollLeft||0;
     main.innerHTML=sheetsPage();
     main.querySelectorAll('form[data-op="sheet"],form[data-op="sheet-payment"],[data-payment-readonly]').forEach(syncPayment);
     positionBracket();
     const bracket=main.querySelector('.bracket-scroll');
     if(bracket)bracket.scrollLeft=bracketScroll;
+    const cards=main.querySelector('.sheet-card-list');
+    if(cards)cards.scrollLeft=sheetScroll;
     clearTimeout(sheetLockTimer);
     if(state.sheetDeadline!=null&&!sheetsLocked())
       sheetLockTimer=setTimeout(render,Math.min(state.sheetDeadline-Date.now()+25,2147483647));
@@ -666,6 +685,11 @@ document.addEventListener('input',event=>{
 document.addEventListener('click',event=>{
   const button=event.target.closest('button');
   if(!button) return;
+  if(button.dataset.removeGame&&!busy){
+    const game=state.games.find(entry=>entry.id===button.dataset.removeGame);
+    if(game&&window.confirm('Remove '+game.bowl+' from the lineup? This permanently removes its picks and recalculates standings.'))
+      mutate('game-remove',{game:game.id});
+  }
   if(button.dataset.sheetSelect&&!busy){
     localStorage.setItem('activeSheet',button.dataset.sheetSelect);
     refresh().catch(error=>status.textContent=error.message);

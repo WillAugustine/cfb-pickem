@@ -300,3 +300,15 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
 .sheet-dialog::backdrop { background:#102d2877 }
 .sheet-dialog [data-payment-readonly] { display:grid; gap:.7rem; margin-top:.75rem; border:0; padding:0 }
 .sheet-dialog [data-dialog-status]:not(:empty) { margin-top:.65rem }
+
+.sheet-card-list { display:flex; flex-wrap:nowrap; overflow-x:auto; padding:.2rem .15rem .5rem }
+.sheet-select { flex:0 0 13.5rem; min-width:0; overflow-wrap:anywhere }
+.sheet-card-stats { display:grid; grid-template-columns:repeat(3,1fr); gap:.25rem; border-block:1px solid var(--rule); margin:.2rem 0; padding:.4rem 0 }
+.sheet-card-stats > span { display:grid; gap:.05rem }
+.sheet-card-stats strong { font-size:1.15rem; font-variant-numeric:tabular-nums }
+.sheet-card-stats small { font-size:.72rem }
+.lineup-game { padding:1rem 0; border-top:1px solid var(--rule) }
+.lineup-game h3 { margin-bottom:.2rem }
+.lineup-game p { margin-top:.3rem }
+.lineup-game details { margin:.65rem 0 }
+.remove-lineup { color:#892e24; border-color:#a85045 }

@@ -33,6 +33,10 @@ try {
     db.exec(readFileSync('drizzle/0006_sheet_payment.sql','utf8'));
     db.exec('PRAGMA user_version=7');
   }
+  if(version<8){
+    db.exec(readFileSync('drizzle/0007_removed_kickoff.sql','utf8'));
+    db.exec('PRAGMA user_version=8');
+  }
   db.exec('COMMIT');
 } catch(error){db.exec('ROLLBACK');throw error}
 export const DB={prepare(sql){
