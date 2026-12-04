@@ -42,6 +42,7 @@ function matchup(game, interactive) {
       const disabled = !interactive || locked || !slot.viable.includes(name);
       return '<button class="'+(chosen?'chosen':'secondary')+'" aria-pressed="'+Boolean(chosen)+
         '" data-game="'+esc(game.id)+'" data-side="'+side+'" data-team="'+esc(name)+'" '+(disabled?'disabled':'')+'>'+
+        (game[side+'_seed']&&name===slot.actual?'#'+esc(game[side+'_seed'])+' ':'')+
         esc(name)+line+(game[side+'_score']!==null && name===slot.actual?' · '+game[side+'_score']:'')+'</button>';
     }).join('');
     return '<div class="team">'+(source?'<small>Winner of '+esc(source.bowl)+
@@ -184,6 +185,12 @@ function admin() {
   const search='<div class="import-panel"><label>Find college football games by date<input id="import-date" type="date"></label>'+
     '<button type="button" class="secondary" data-action="search-games">Find games</button>'+
     '<div id="import-results" aria-live="polite"></div></div>';
+  const seasonImport='<div class="import-panel gap"><label>CFBD season<input id="cfbd-year" type="number" min="2000" max="2099" value="'+
+    (new Date().getFullYear()-(new Date().getMonth()<2?1:0))+'"></label><div class="tools">'+
+    (bracket?'<button type="button" data-action="preview-cfp">Preview CFBD bracket</button>'+
+      '<button type="button" class="secondary" data-action="sample-cfp">Preview 2025 example</button>':
+      '<button type="button" data-action="find-cfbd">Find CFBD bowl games</button>')+
+    '</div><div id="cfbd-results" aria-live="polite"></div></div>';
   const entry='<div id="game-drafts">'+draftForm({},bracket)+'</div>'+
     '<div class="tools gap"><button type="button" class="secondary" data-action="add-draft">Add another game</button>'+
     '<button type="button" class="secondary" data-action="duplicate-draft">Duplicate last game</button>'+
@@ -196,10 +203,11 @@ function admin() {
     if(!slots.away.actual||!slots.home.actual)return '<p class="gap">'+esc(game.bowl)+' awaits earlier playoff results.</p>';
     const scores=['away','home'].map(side=>field(esc(slots[side].actual)+' final score',side,'number',
       'min="0" max="500" step="1" value="'+esc(game[side+'_score'])+'"')).join('');
-    return '<div class="gap"><h3>'+esc(game.bowl)+'</h3>'+form('result',gameId(game)+scores,'Save final score')+'</div>';
+    return '<div class="gap"><h3>'+esc(game.bowl)+'</h3>'+form('result',gameId(game)+scores+
+      '<button type="button" class="secondary" data-final-game="'+esc(game.id)+'">Find CFBD final</button>','Save final score')+'</div>';
   }).join('');
   return '<div class="commissioner-heading">'+heading('Commissioner')+tabs+'</div>'+
-    panel(bracket?'Create playoff matchup':'Schedule bowl games', (bracket?'':search)+entry)+
+    panel(bracket?'Create playoff matchup':'Schedule bowl games', (bracket?'':search)+seasonImport+entry)+
     panel('Matchup details',edits||'Add a game to edit its details.')+
     panel('Record results',results||'Results open at kickoff.');
 }
@@ -354,6 +362,11 @@ document.addEventListener('click',event=>{
   if(button.dataset.action==='logout') mutate('logout',{});
   if(button.dataset.action==='search-games') searchGames();
   if(button.dataset.importIndex!==undefined) populateGame(Number(button.dataset.importIndex));
+  if(['preview-cfp','sample-cfp','find-cfbd'].includes(button.dataset.action))showCfbd(button.dataset.action);
+  if(button.dataset.action==='save-cfp'&&cfpPreview)mutate('cfbd/bracket',cfpPreview);
+  if(button.dataset.cfbdIndex!==undefined)selectCfbdGame(Number(button.dataset.cfbdIndex));
+  if(button.dataset.action==='apply-cfbd-lines')applyCfbdLines(button);
+  if(button.dataset.finalGame)prefillFinal(button);
   if(button.dataset.action==='add-draft') addDraft(false);
   if(button.dataset.action==='duplicate-draft') addDraft(true);
   if(button.dataset.action==='duplicate-this') addDraft(true,button.closest('form'));
@@ -413,6 +426,7 @@ function addDraft(copy,sourceForm){
       else target.value=field.value;
     });
   }else clone.reset();
+  clone.querySelector('[data-cfbd-providers]')?.remove();
   source.after(clone);
   syncDraft(clone);
   numberDrafts();
@@ -473,6 +487,99 @@ async function saveDrafts(){
   }finally{busy=false}
 }
 let importGames=[];
+let cfbdGames=[],cfpPreview=null,importRevision=0,linesRevision=0;
+const draftLines=new WeakMap();
+async function cfbdRequest(path){
+  const response=await fetch('/api/cfbd/'+path);
+  const data=await response.json();
+  if(!response.ok)throw Error(data.error||'CFBD request failed.');
+  return data;
+}
+async function showCfbd(action){
+  const revision=++importRevision;
+  const output=document.querySelector('#cfbd-results');
+  const sample=action==='sample-cfp';
+  const year=sample?'2025':document.querySelector('#cfbd-year').value;
+  cfpPreview=null;
+  output.textContent='Loading…';
+  try{
+    if(action==='find-cfbd'){
+      const data=await cfbdRequest('games?year='+encodeURIComponent(year));
+      if(revision!==importRevision)return;
+      cfbdGames=data.games;
+      output.innerHTML=cfbdGames.map((game,index)=>'<div class="import-row"><span>'+esc(game.bowl)+
+        ' · '+esc(game.kickoff?eastern.format(game.kickoff):'Kickoff TBD')+'</span><button type="button" data-cfbd-index="'+
+        index+'">Use in form</button></div>').join('')||'No bowl games were returned for that season.';
+      return;
+    }
+    const data=await cfbdRequest('bracket?year='+encodeURIComponent(year)+(sample?'&sample=1':''));
+    if(revision!==importRevision)return;
+    const byId=new Map(data.games.map(game=>[game.id,game.slots.every(slot=>slot.school&&!slot.source)?
+      game.slots.map(slot=>slot.school).join(' vs '):game.bowl]));
+    const rounds=new Map();
+    for(const game of data.games){
+      if(!rounds.has(game.round))rounds.set(game.round,[]);
+      const label=slot=>slot.source?'Winner of '+(byId.get(slot.source)||slot.source):
+        (slot.seed?'#'+slot.seed+' ':'')+(slot.school||'TBD');
+      rounds.get(game.round).push('<li><strong>'+esc(game.bowl)+'</strong> · '+game.slots.map(slot=>esc(label(slot))).join(' vs ')+
+        (game.kickoff?' · '+esc(eastern.format(game.kickoff)):'')+'</li>');
+    }
+    cfpPreview=data.canSave?{year,revision:data.revision}:null;
+    output.innerHTML=(data.sample?'<p>2025 example · historical preview only</p>':'')+
+      [...rounds].map(([round,games])=>'<h3 class="gap">'+esc(round)+'</h3><ul>'+games.join('')+'</ul>').join('')+
+      (!rounds.size?'<p>No bracket was returned for that season.</p>':'')+
+      (cfpPreview?'<button type="button" data-action="save-cfp">Add bracket to schedule</button>':
+      rounds.size&&!data.sample?'<p>Preview only. Saving requires a complete bracket with future kickoffs.</p>':'');
+  }catch(error){if(revision===importRevision)output.textContent=error.message}
+}
+async function selectCfbdGame(index){
+  const game=cfbdGames[index];
+  if(!game)return;
+  const output=document.querySelector('#cfbd-results');
+  const draft=fillGame(game);
+  const revision=linesRevision;
+  output.textContent='Game filled. Looking up available lines…';
+  try{
+    const cfbdLines=(await cfbdRequest('lines?id='+encodeURIComponent(game.id))).lines;
+    if(revision!==linesRevision||!draft.isConnected)return;
+    if(!cfbdLines.length){output.textContent='Game filled. No lines available.';return}
+    draft.querySelector('[data-cfbd-providers]')?.remove();
+    draftLines.set(draft,cfbdLines);
+    const container=document.createElement('div');
+    container.className='import-panel';
+    container.dataset.cfbdProviders='';
+    container.innerHTML='<label>CFBD line provider<select name="cfbdProvider">'+cfbdLines.map((line,index)=>
+      '<option value="'+index+'">'+esc(line.provider)+' · '+esc([line.formattedSpread,line.overUnder!=null?'total '+line.overUnder:''].filter(Boolean).join(' · '))+
+      '</option>').join('')+'</select></label><button type="button" data-action="apply-cfbd-lines">Use provider lines</button>';
+    draft.querySelector('.draft-body').prepend(container);
+    output.textContent='Game filled. Choose a line provider in the draft.';
+  }catch(error){if(revision===linesRevision)output.textContent='Game filled. '+error.message}
+}
+function applyCfbdLines(event){
+  const draft=event?.closest('form');
+  if(!draft)return;
+  const lines=draftLines.get(draft)?.[Number(draft.elements.namedItem('cfbdProvider').value)];
+  if(!lines)return;
+  if(lines.spread!=null){
+    draft.elements.namedItem('spreadPoints').value=Math.abs(lines.spread);
+    draft.elements.namedItem('favorite').value=lines.spread<=0?'home':'away';
+  }
+  for(const [field,key] of [['total','overUnder'],['awayMoneyline','awayMoneyline'],['homeMoneyline','homeMoneyline']]){
+    if(lines[key]!=null)draft.elements.namedItem(field).value=lines[key]>0&&key.endsWith('Moneyline')?'+'+lines[key]:lines[key];
+  }
+  status.textContent='Lines filled. Review the values before saving.';
+}
+async function prefillFinal(button){
+  const form=button.closest('form');
+  button.disabled=true;
+  try{
+    const data=await cfbdRequest('final?game='+encodeURIComponent(button.dataset.finalGame));
+    form.elements.namedItem('away').value=data.away;
+    form.elements.namedItem('home').value=data.home;
+    status.textContent='CFBD final filled. Review and save the score.';
+  }catch(error){status.textContent=error.message}
+  finally{button.disabled=false}
+}
 async function searchGames(){
   const day=document.querySelector('#import-date').value;
   const results=document.querySelector('#import-results');
@@ -490,21 +597,26 @@ async function searchGames(){
   }catch(error){results.textContent=error.message}
 }
 function populateGame(index){
-  const game=importGames[index],form=document.querySelector('form[data-op="game"]');
-  if(!game||!form)return;
+  const game=importGames[index];
+  if(game)fillGame(game);
+}
+function fillGame(game){
+  linesRevision++;
+  const form=document.querySelector('form[data-op="game"]');
+  form.querySelector('[data-cfbd-providers]')?.remove();
   for(const [field,value] of Object.entries(game)){
     if(field==='kickoff')continue;
     const input=form.elements.namedItem(field);
     if(input){input.value=value??'';input.dispatchEvent(new Event('input',{bubbles:true}));}
   }
-  const date=new Date(game.kickoff);
-  const pieces=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',
-    month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date);
+  const pieces=game.kickoff?new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',
+    month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(game.kickoff)):[];
   const part=type=>pieces.find(piece=>piece.type===type)?.value;
   form.elements.namedItem('gameDate').value=part('year')+'-'+part('month')+'-'+part('day');
   form.elements.namedItem('gameTime').value=part('hour')+':'+part('minute');
   form.elements.namedItem('timeZone').value='America/New_York';
   form.scrollIntoView({behavior:'smooth'});
+  return form;
 }
 if(path==='/admin'||path==='/admin/bracket'){
   const observer=new MutationObserver(()=>document.querySelectorAll('#game-drafts form').forEach(syncDraft));

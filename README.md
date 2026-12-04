@@ -25,7 +25,11 @@ Commissioner Games at `/admin` creates Money Line, Over/Under, and Spread games.
 
 Existing group sheets and saved picks carry over as separate entries in the single league. Each migrated sheet keeps its former group name.
 
-Set `CFBD_API_KEY` alongside `SPORTS_API_KEY` in the server environment to enrich Find games results with school names, conferences, and overall and conference records. January and February bowls use the prior season year. Rankings are entered manually. American moneyline odds are informational.
+Set `CFBD_API_KEY` alongside `SPORTS_API_KEY` in the server environment to enrich Find games results with school names, conferences, and overall and conference records. January and February bowls use the prior season year. American moneyline odds are informational.
+
+On the Games tab, **Find CFBD bowl games** loads a postseason season by year. Select a matchup to fill the first draft with available schedule, record, and CFP ranking fields. If lines are available, select a provider and apply its lines to the draft. **Find CFBD final** fills an existing result form for review. This lookup requires a unique completed match for both schools near the saved kickoff.
+
+On the Bracket tab, **Preview CFBD bracket** shows the matchups and winner feeds. Add a complete future bracket to the schedule after reviewing it. The built-in 2025 example previews the historical bracket without a provider key.
 
 Local records are in `data/pickem.sqlite`. The local server listens on loopback by default. Game entry and results are manual. No sports feed or paid subscription is required.
 

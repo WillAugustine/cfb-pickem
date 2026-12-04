@@ -43,6 +43,66 @@ export default {async fetch(request:Request,env:Env){
   const query=(sql:string,...args:unknown[])=>env.DB.prepare(sql).bind(...args);
   const now=Date.now(),token=(request.headers.get('Cookie')||'').match(/(?:^|; *)session=([a-f0-9-]+)/)?.[1]||'';
   const user=await query('SELECT u.id,u.name,u.admin FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token=? AND s.expires>?',token,now).first();
+  if(request.method==='GET'&&path.startsWith('/api/cfbd/')){
+    if(!user?.admin)fail('Admin access required.',403);
+    const key=env.CFBD_API_KEY;
+    if(path==='/api/cfbd/bracket'){
+      const season=cfbdSeason(url.searchParams.get('year'));
+      if(url.searchParams.get('sample')==='1')return json({games:historicalBracket(),sample:true});
+      const games=cfbdBracket(await cfbdGet(key,'/playoffs/cfp?year='+season));
+      const revision=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(games))));
+      return json({games,revision,canSave:!!orderBracket(games,now)});
+    }
+    if(path==='/api/cfbd/lines'){
+      const id=url.searchParams.get('id')||'';
+      if(!/^\d{1,15}$/.test(id))fail('Select a CFBD game.');
+      const rows=await cfbdGet(key,'/lines?gameId='+id);
+      return json({lines:Array.isArray(rows)?rows.find(row=>String(row.id)===id)?.lines||[]:[]});
+    }
+    if(path==='/api/cfbd/games'){
+      const season=cfbdSeason(url.searchParams.get('year'));
+      const [schedule,rankings,records]=await Promise.all([
+        cfbdGet(key,'/games?year='+season+'&seasonType=postseason&classification=fbs'),
+        cfbdGet(key,'/rankings?year='+season+'&poll=cfp&latest=true').catch(()=>[]),
+        cfbdGet(key,'/records?year='+season).catch(()=>[])
+      ]);
+      const byTeam=new Map((Array.isArray(records)?records:[]).map(record=>[record.teamId,record]));
+      const seasonRecord=(id:number,key:'total'|'conferenceGames')=>{
+        const record=byTeam.get(id)?.[key];
+        return record?[record.wins,record.losses,...(record.ties?[record.ties]:[])].join('-'):'';
+      };
+      const ranks=new Map((Array.isArray(rankings)?rankings:[]).flatMap(snapshot=>snapshot.polls||[])
+        .flatMap(poll=>poll.ranks||[]).map(rank=>[rank.teamId,rank.rank]));
+      const games=(Array.isArray(schedule)?schedule:[]).filter(game=>!game.playoff&&game.homeTeam&&game.awayTeam)
+        .map(game=>({
+          id:game.id,bowl:clean(game.notes)||game.awayTeam+' vs '+game.homeTeam,
+          away:game.awayTeam,home:game.homeTeam,kickoff:game.startTimeTBD?null:Date.parse(game.startDate),
+          location:game.venue,awayConference:game.awayConference,homeConference:game.homeConference,
+          awayRecord:seasonRecord(game.awayId,'total'),homeRecord:seasonRecord(game.homeId,'total'),
+          awayConferenceRecord:seasonRecord(game.awayId,'conferenceGames'),homeConferenceRecord:seasonRecord(game.homeId,'conferenceGames'),
+          awayRank:ranks.get(game.awayId),homeRank:ranks.get(game.homeId)
+        }));
+      return json({games});
+    }
+    if(path==='/api/cfbd/final'){
+      const games=(await query('SELECT * FROM games').all()).results;
+      const game=games.find(g=>g.id===clean(url.searchParams.get('game')));
+      if(!game||game.kickoff>now)fail('Choose a game that has kicked off.');
+      const slots=bracketSlots(games).get(game.id)!;
+      const away=schoolKey(slots.away.actual||''),home=schoolKey(slots.home.actual||'');
+      if(!away||!home)fail('Resolve both playoff slots first.');
+      const day=new Date(game.kickoff).toISOString().slice(0,10);
+      const rows=await cfbdGet(key,'/games?year='+seasonForDay(day)+'&seasonType=postseason');
+      const matches=(Array.isArray(rows)?rows:[]).filter(row=>{
+        const names=[schoolKey(row.awayTeam||''),schoolKey(row.homeTeam||'')];
+        return row.completed&&validScore(row.awayPoints)&&validScore(row.homePoints)&&
+          names.includes(away)&&names.includes(home)&&Math.abs(Date.parse(row.startDate)-game.kickoff)<=12*3600000;
+      });
+      if(matches.length!==1)fail('No unique CFBD final found for those schools and kickoff.',404);
+      const result=matches[0],reversed=schoolKey(result.homeTeam)===away;
+      return json({id:result.id,away:reversed?result.homePoints:result.awayPoints,home:reversed?result.awayPoints:result.homePoints});
+    }
+  }
   if(path==='/api/import-games' && request.method==='GET'){
     if(!user?.admin)fail('Admin access required.',403);
     if(!env.SPORTS_API_KEY)fail('Configure SPORTS_API_KEY on the server to search college football games.',503);
@@ -175,6 +235,31 @@ export default {async fetch(request:Request,env:Env){
     return json({ok:true});
   }
   if(!user.admin)fail('Admin access required.',403);
+  if(path==='/api/cfbd/bracket'){
+    const season=cfbdSeason(b.year);
+    const games=cfbdBracket(await cfbdGet(env.CFBD_API_KEY,'/playoffs/cfp?year='+season));
+    const revision=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(games))));
+    if(revision!==b.revision)fail('The bracket changed. Preview the latest version before saving.',409);
+    const ordered=orderBracket(games,Date.now());
+    if(!ordered)fail('Only complete bracket schedules with future kickoffs can be saved.',409);
+    if(await query('SELECT id FROM games WHERE section=? LIMIT 1',playoffSection).first())
+      fail('A playoff bracket already exists. Use the existing matchup editor.',409);
+    const ids=new Map(ordered.map(game=>[game.id,random()]));
+    try{
+      await env.DB.batch(ordered.map(game=>{
+        const [away,home]=game.slots;
+        return query(`INSERT INTO games (id,bowl,away,home,kickoff,section,away_source,home_source,
+          championship,location,away_rank,home_rank,away_conference,home_conference,away_seed,home_seed)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          ids.get(game.id),game.bowl,away.source?'':away.school,home.source?'':home.school,game.kickoff,playoffSection,
+          away.source?ids.get(away.source):null,home.source?ids.get(home.source):null,Number(game.championship),game.location,
+          away.source||away.rank==null?'':String(away.rank),home.source||home.rank==null?'':String(home.rank),
+          away.source?'':away.conference,home.source?'':home.conference,
+          away.source?null:away.seed,home.source?null:home.seed);
+      }));
+    }catch{fail('The bracket could not be saved. Check for an existing championship and try again.',409)}
+    return json({count:ordered.length});
+  }
   if(path==='/api/game'||path==='/api/game-details'){
     const section=clean(b.section,60)||'Money Line';
     const awayFact=clean(b.awayFact,400),homeFact=clean(b.homeFact,400);

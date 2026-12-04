@@ -5,5 +5,5 @@ export const assets=Object.fromEntries(Object.entries(files).map(([url,file])=>[
 assets['/fonts/Graduate-Regular.ttf']=readFileSync('web/fonts/Graduate-Regular.ttf','base64');
 assets['/fonts/OFL.txt']=readFileSync('web/fonts/OFL.txt','utf8');
 mkdirSync('dist/server',{recursive:true});
-const handler=stripTypeScriptTypes(['scoring.ts','handler.ts'].map(file=>readFileSync(file,'utf8')).join('\n'));
+const handler=stripTypeScriptTypes(['scoring.ts','cfbd.ts','handler.ts'].map(file=>readFileSync(file,'utf8')).join('\n'));
 writeFileSync('dist/server/index.js','const assets='+JSON.stringify(assets)+';\n'+handler);
