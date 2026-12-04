@@ -17,6 +17,10 @@ try {
     db.exec(readFileSync('drizzle/0002_sheet_scoring.sql','utf8'));
     db.exec('PRAGMA user_version=3');
   }
+  if(version<4){
+    db.exec(readFileSync('drizzle/0003_game_details.sql','utf8'));
+    db.exec('PRAGMA user_version=4');
+  }
   db.exec('COMMIT');
 } catch(error){db.exec('ROLLBACK');throw error}
 export const DB={prepare(sql){

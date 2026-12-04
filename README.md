@@ -15,6 +15,10 @@ Install Node.js 24 LTS, open a terminal in the repository and run `npm start`. V
 5. Select a sheet and make your picks. Use Print blank sheet or Print saved sheet, then choose Save as PDF for a US Letter copy.
 6. Enter both final scores after kickoff on the Commissioner page. For CFP games, record feeder results first. To grade an older spread or total that only has a winner, enter both final scores.
 
+Upcoming games lists scheduled games in kickoff order. After kickoff, a game appears as underway and awaiting its final score until the commissioner records a result. Select a sheet to see its winner, spread, and total picks explained in plain English. Enter the location and TV channel or streaming service on the commissioner form.
+
+The commissioner can search the Realtime Sports API college-football schedule for one Eastern calendar date and copy a result into the game form for review. To enable search, set `SPORTS_API_KEY` in the local process environment or hosting secret configuration. The key stays on the server. For PowerShell, set `$env:SPORTS_API_KEY` in the terminal that launches `npm start`. The search fills the bowl name, teams, kickoff and venue when supplied by the provider. Enter the section, lines, team notes and viewing channel yourself before saving. Manual game entry works without an API key.
+
 Existing group sheets and saved picks carry over as separate entries in the single league. Each migrated sheet keeps its former group name.
 
 Local records are in `data/pickem.sqlite`. The local server listens on loopback by default. Game entry and results are manual. No sports feed or paid subscription is required.

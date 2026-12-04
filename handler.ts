@@ -1,6 +1,6 @@
 declare const assets: Record<string,string>;
 type Statement={bind(...values:unknown[]):Statement,first():Promise<any>,all():Promise<{results:any[]}>,run():Promise<{meta:{changes:number}}>};
-type Env={DB:{prepare(sql:string):Statement,batch(queries:Statement[]):Promise<unknown>},ADMIN_SETUP_KEY?:string};
+type Env={DB:{prepare(sql:string):Statement,batch(queries:Statement[]):Promise<unknown>},ADMIN_SETUP_KEY?:string,SPORTS_API_KEY?:string};
 const hex=(bytes:ArrayBuffer)=>Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
 const random=()=>crypto.randomUUID();
 const json=(data:unknown,status=200,extra={})=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store',...extra}});
@@ -16,7 +16,7 @@ export default {async fetch(request:Request,env:Env){
   const url=new URL(request.url),path=url.pathname;
   if(!path.startsWith('/api/')){
     if(path==='/groups'||path==='/create')return Response.redirect(new URL('/sheets',url),302);
-    const key=['/','/login','/sheets','/standings','/admin'].includes(path)?'/':path;
+    const key=['/','/login','/sheets','/standings','/admin','/upcoming'].includes(path)?'/':path;
     if(!Object.hasOwn(assets,key))return new Response('Page not found',{status:404});
     if(key==='/fonts/Graduate-Regular.ttf'){
       const bytes=Uint8Array.from(atob(assets[key]),char=>char.charCodeAt(0));
@@ -28,6 +28,25 @@ export default {async fetch(request:Request,env:Env){
   const query=(sql:string,...args:unknown[])=>env.DB.prepare(sql).bind(...args);
   const now=Date.now(),token=(request.headers.get('Cookie')||'').match(/(?:^|; *)session=([a-f0-9-]+)/)?.[1]||'';
   const user=await query('SELECT u.id,u.name,u.admin FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token=? AND s.expires>?',token,now).first();
+  if(path==='/api/import-games' && request.method==='GET'){
+    if(!user?.admin)fail('Admin access required.',403);
+    if(!env.SPORTS_API_KEY)fail('Configure SPORTS_API_KEY on the server to search college football games.',503);
+    const day=url.searchParams.get('date')||'';
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(day))fail('Choose a date.');
+    let response:Response;
+    try{
+      response=await fetch('https://www.realtimesportsapi.com/api/v1/sports/football/leagues/college-football/events?date='+day+'&limit=100',
+        {headers:{Authorization:'Bearer '+env.SPORTS_API_KEY},signal:AbortSignal.timeout(10000)});
+    }catch{fail('Sports schedule is temporarily unavailable.',502)}
+    if(!response.ok)fail('Sports schedule returned '+response.status+'. Check the API plan or try another date.',502);
+    const payload=await response.json();
+    const events=Array.isArray(payload.data)?payload.data:[];
+    return json({games:events.map((event:any)=>({
+      bowl:clean(event.name,80),away:clean(event.awayTeam?.name,80),home:clean(event.homeTeam?.name,80),
+      kickoff:Date.parse(event.date||event.startTime||event.startDate||''),
+      location:[event.venue?.name,event.venue?.city,event.venue?.state].filter(Boolean).join(', ')
+    })).filter((game:any)=>game.away&&game.home&&Number.isFinite(game.kickoff))});
+  }
   if(request.method==='GET' && path==='/api/state'){
     const games=(await query('SELECT * FROM games ORDER BY kickoff,id').all()).results;
     const sheets=user?(await query('SELECT id,name FROM sheets WHERE uid=? ORDER BY name,id',user.id).all()).results:[];
@@ -124,18 +143,24 @@ export default {async fetch(request:Request,env:Env){
   if(path==='/api/game'||path==='/api/game-details'){
     const section=clean(b.section,60)||'Money Line';
     const awayFact=clean(b.awayFact,400),homeFact=clean(b.homeFact,400);
+    const detailNames=['location','watchOn','awayRank','homeRank','awayConference','homeConference',
+      'awayRecord','homeRecord','awayConferenceRecord','homeConferenceRecord'];
+    const details=detailNames.map(key=>clean(b[key],120));
+    if(detailNames.some((key,index)=>b[key]&&details[index]!==b[key].trim()))fail('Keep game details to 120 characters.');
     if((typeof b.awayFact==='string'&&b.awayFact.trim()&&!awayFact)||(typeof b.homeFact==='string'&&b.homeFact.trim()&&!homeFact))fail('Keep each fact to 400 characters.');
     const total=section==='Over/Under'?b.total:null,spread=section==='Spreads'?b.spread:null;
     if(section==='Over/Under'&&(!validLine(total)||total<=0))fail('Enter a positive over/under line.');
     if(section==='Spreads'&&!validLine(spread))fail('Enter the signed home-team spread.');
     if(path==='/api/game-details'){
-      const result=await query(`UPDATE games SET section=?,away_fact=?,home_fact=?,total_line=?,home_spread=?
+      const result=await query(`UPDATE games SET section=?,away_fact=?,home_fact=?,total_line=?,home_spread=?,
+        location=?,watch_on=?,away_rank=?,home_rank=?,away_conference=?,home_conference=?,
+        away_record=?,home_record=?,away_conference_record=?,home_conference_record=?
         WHERE id=? AND (section=? AND total_line IS ? AND home_spread IS ? OR
           kickoff>? AND winner IS NULL AND away_source IS NULL AND home_source IS NULL AND championship=0
           AND NOT EXISTS (SELECT 1 FROM games next WHERE next.away_source=games.id OR next.home_source=games.id)
           AND NOT EXISTS (SELECT 1 FROM sheet_picks p WHERE p.game=games.id)
           AND NOT EXISTS (SELECT 1 FROM total_picks p WHERE p.game=games.id))`,
-        section,awayFact,homeFact,total,spread,clean(b.game),section,total,spread,now).run();
+        section,awayFact,homeFact,total,spread,...details,clean(b.game),section,total,spread,now).run();
       if(!result.meta.changes)fail('The matchup is unavailable or its scoring settings are locked.',409);
       return json({ok:true});
     }
@@ -149,8 +174,10 @@ export default {async fetch(request:Request,env:Env){
       if(source&&!await query('SELECT id FROM games WHERE id=? AND section=? AND kickoff<? AND championship=0',source,playoffSection,kickoff).first())fail('Select an earlier playoff matchup.');
     }
     const made=await query(`INSERT OR IGNORE INTO games
-      (id,bowl,away,home,kickoff,section,away_fact,home_fact,total_line,home_spread,away_source,home_source,championship)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,random(),bowl,away,home,kickoff,section,awayFact,homeFact,total,spread,awaySource,homeSource,championship).run();
+      (id,bowl,away,home,kickoff,section,away_fact,home_fact,total_line,home_spread,away_source,home_source,championship,
+       location,watch_on,away_rank,home_rank,away_conference,home_conference,away_record,home_record,away_conference_record,home_conference_record)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      random(),bowl,away,home,kickoff,section,awayFact,homeFact,total,spread,awaySource,homeSource,championship,...details).run();
     if(!made.meta.changes)fail('A championship game is already configured.',409);
     return json({ok:true})
   }

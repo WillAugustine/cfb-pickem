@@ -54,7 +54,8 @@ function matchup(game, interactive) {
       (!interactive||locked?'disabled':'')+'>'+(side==='over'?'Over':'Under')+'</button>').join('')+'</div></div>';
   return '<article class="game"><div class="row"><h4>'+esc(game.bowl)+'</h4>'+
     '<span class="tag noprint">'+(game.winner?'Final':locked?'Locked':'Open')+'</span></div>'+
-    '<small>'+esc(eastern.format(game.kickoff))+'</small><div class="choices">'+teams+'</div>'+total+'</article>';
+    '<small>'+esc(eastern.format(game.kickoff))+(game.location?' · '+esc(game.location):'')+
+    (game.watch_on?' · Watch on '+esc(game.watch_on):'')+'</small><div class="choices">'+teams+'</div>'+total+'</article>';
 }
 
 function schedule(interactive) {
@@ -98,12 +99,21 @@ function auth() {
 function detailsFields(game={}) {
   const section = '<label>Section<input name="section" list="sheet-sections" maxlength="60" value="'+
     esc(game.section||'Money Line')+'" required></label>';
-  const facts = ['away','home'].map(side => '<label>'+esc(game[side]||(side==='away'?'Visiting team':'Home team'))+
-    ' fun fact<textarea name="'+side+'Fact" maxlength="400" rows="2">'+esc(game[side+'_fact'])+'</textarea></label>');
+  const facts = ['away','home'].map(side => {
+    const label=side==='away'?'Away':'Home';
+    const inputs=['Rank','Conference','Record','ConferenceRecord'].map(part=>
+      '<label>'+label+' '+part.replace('ConferenceRecord','conference record')+
+      '<input name="'+side+part+'" maxlength="120" value="'+esc(game[side+'_'+part.replace(/[A-Z]/g,c=>'_'+c.toLowerCase()).replace(/^_/,'')])+'"></label>').join('');
+    return '<fieldset class="team-fields"><legend>'+label+' team</legend>'+inputs+
+      '<label>Fun fact<textarea name="'+side+'Fact" maxlength="400" rows="2">'+esc(game[side+'_fact'])+'</textarea></label></fieldset>';
+  });
   const lines = '<label>Over/Under line<input type="number" step="0.5" min="0.5" max="500" name="total" value="'+
     esc(game.total_line)+'"></label><label>Home-team spread (negative when favored)<input type="number" step="0.5" min="-500" max="500" name="spread" value="'+
     esc(game.home_spread)+'"></label>';
-  return section+lines+facts.join('');
+  return section+lines+
+    '<label>Location<input name="location" maxlength="120" value="'+esc(game.location)+'"></label>'+
+    '<label>Where to watch<input name="watchOn" maxlength="120" value="'+esc(game.watch_on)+'"></label>'+
+    '<div class="team-fields-grid">'+facts.join('')+'</div>';
 }
 
 function gameId(game) {
@@ -120,7 +130,10 @@ function admin() {
   const slotField=(side,label)=>'<label>'+label+' <input name="'+side+'" maxlength="80"></label>'+
     '<label>Or '+label.toLowerCase()+' from an earlier playoff game<select name="'+side+'Source"><option value="">Choose a fixed team</option>'+
     feederOptions+'</select></label>';
-  const addGame = form('game',field('Bowl name','bowl')+slotField('away','Visiting team')+slotField('home','Home team')+
+  const importPanel='<div class="import-panel"><label>Find college football games by date<input id="import-date" type="date"></label>'+
+    '<button type="button" class="secondary" data-action="search-games">Find games</button><div id="import-results" aria-live="polite"></div></div>';
+  const addGame = form('game',field('Bowl name','bowl')+
+    slotField('away','Visiting team')+slotField('home','Home team')+
     field('Kickoff in your local time','kickoff','datetime-local')+detailsFields()+
     '<label class="check-label"><input type="checkbox" name="championship"> CFP championship and score tiebreaker</label>','Add game');
   const edits = state.games.map(game => '<details><summary>'+esc(game.bowl)+'</summary>'+
@@ -132,7 +145,7 @@ function admin() {
       'min="0" max="500" step="1" value="'+esc(game[side+'_score'])+'"')).join('');
     return '<div class="gap"><h3>'+esc(game.bowl)+'</h3>'+form('result',gameId(game)+scores,'Save final score')+'</div>';
   }).join('');
-  return title+sectionList+panel('Schedule a bowl',addGame)+panel('Matchup details',edits||'Add a game to edit its details.')+
+  return title+sectionList+panel('Schedule a bowl',importPanel+addGame)+panel('Matchup details',edits||'Add a game to edit its details.')+
     panel('Record results',results||'Results open at kickoff.');
 }
 
@@ -166,6 +179,39 @@ function sheetsPage() {
     panel('Game picks','<p class="noprint muted">Each selection is saved to this sheet. Picks lock at kickoff.</p>'+schedule(Boolean(sheet)))+tiebreaker(sheet);
 }
 
+function desiredOutcome(game) {
+  const pick=state.picks.find(entry=>entry.game===game.id);
+  const total=state.totals.find(entry=>entry.game===game.id);
+  const wishes=[];
+  if(pick){
+    const slot=state.slots[game.id][pick.side];
+    const team=pick.team||slot.actual||game[pick.side]||'your team';
+    if(game.home_spread!==null){
+      const line=pick.side==='home'?game.home_spread:-game.home_spread;
+      wishes.push(line<0?'You want '+team+' to win by at least '+Math.floor(-line+1)+' points.':
+        'You want '+team+' to lose by fewer than '+Math.ceil(line)+' points or win.');
+    }else wishes.push('You want '+team+' to win.');
+  }
+  if(total) wishes.push('You want the combined score to be '+total.side+' '+game.total_line+'.');
+  return wishes.length?wishes.map(esc).join(' '):'No pick on this sheet yet.';
+}
+
+function upcomingPage() {
+  const games=state.games.filter(game=>!game.winner).sort((a,b)=>a.kickoff-b.kickoff);
+  const select=state.sheet?'<label class="upcoming-sheet">Show picks for<select id="sheet">'+state.sheets.map(sheet=>
+    '<option value="'+esc(sheet.id)+'" '+(sheet.id===state.sheet.id?'selected':'')+'>'+esc(sheet.name)+'</option>').join('')+'</select></label>':'';
+  const cards=games.map(game=>{
+    const slots=state.slots[game.id];
+    const title=(slots.away.actual||game.away||'TBD')+' vs '+(slots.home.actual||game.home||'TBD');
+    const status=game.kickoff<=Date.now()?'Underway · awaiting final score':'Upcoming';
+    const meta=[eastern.format(game.kickoff),game.location,game.watch_on?'Watch on '+game.watch_on:''].filter(Boolean);
+    return '<article class="panel upcoming-card"><div class="row"><h2>'+esc(game.bowl)+'</h2><span class="tag">'+status+
+      '</span></div><h3>'+esc(title)+'</h3><p class="muted">'+meta.map(esc).join(' · ')+'</p>'+
+      (state.user?'<p class="wish">'+desiredOutcome(game)+'</p>':'')+'</article>';
+  }).join('');
+  return heading('Upcoming games')+select+(cards||panel('No games pending','Games appear here when the commissioner adds them.'));
+}
+
 function home() {
   const upcoming = state.games.find(game=>game.kickoff>state.now && !game.winner);
   const next = upcoming ? '<h2>'+esc(upcoming.bowl)+'</h2><p>'+esc(state.slots[upcoming.id].away.actual||'TBD')+
@@ -186,9 +232,10 @@ function render() {
     if (anchor.pathname===path) anchor.setAttribute('aria-current','page');
   });
   if (path==='/') main.innerHTML=home();
-  else if (!user) main.innerHTML=auth();
+  else if (!user && path!=='/upcoming') main.innerHTML=auth();
   else if (path==='/login') location.replace('/sheets');
   else if (path==='/admin') main.innerHTML=admin();
+  else if (path==='/upcoming') main.innerHTML=upcomingPage();
   else if (path==='/standings') main.innerHTML=heading('Standings')+board();
   else main.innerHTML=sheetsPage();
 }
@@ -244,11 +291,41 @@ document.addEventListener('click',event=>{
     kind:button.dataset.kind,sheet:state.sheet?.id});
   if(button.dataset.action==='auth'){registering=!registering;render()}
   if(button.dataset.action==='logout') mutate('logout',{});
+  if(button.dataset.action==='search-games') searchGames();
+  if(button.dataset.importIndex!==undefined) populateGame(Number(button.dataset.importIndex));
   if(['print','print-blank'].includes(button.dataset.action)){
     document.body.classList.toggle('print-blank',button.dataset.action==='print-blank');
     window.print();
   }
 });
+let importGames=[];
+async function searchGames(){
+  const day=document.querySelector('#import-date').value;
+  const results=document.querySelector('#import-results');
+  results.textContent='Searching college football games…';
+  try{
+    const response=await fetch('/api/import-games?date='+encodeURIComponent(day));
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error||'Search failed.');
+    importGames=data.games;
+    results.innerHTML=importGames.length?importGames.map((game,index)=>
+      '<div class="import-row"><span>'+esc(game.bowl||game.away+' vs '+game.home)+' · '+
+      esc(eastern.format(game.kickoff))+'</span><button type="button" data-import-index="'+index+
+      '">Use in form</button></div>').join(''):'No games found for this date.';
+  }catch(error){results.textContent=error.message}
+}
+function populateGame(index){
+  const game=importGames[index],form=document.querySelector('form[data-op="game"]');
+  if(!game||!form)return;
+  for(const [field,value] of Object.entries(game)){
+    if(field==='kickoff')continue;
+    if(form.elements.namedItem(field))form.elements.namedItem(field).value=value||'';
+  }
+  const date=new Date(game.kickoff);
+  const local=new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  form.elements.namedItem('kickoff').value=local;
+  form.scrollIntoView({behavior:'smooth'});
+}
 window.addEventListener('afterprint',()=>document.body.classList.remove('print-blank'));
 document.querySelector('footer').innerHTML+=' · <a href="/admin">Commissioner</a>';
 refresh().catch(error=>main.textContent=error.message);

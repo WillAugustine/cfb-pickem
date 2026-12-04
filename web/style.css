@@ -77,6 +77,15 @@ th:last-child, td:last-child { text-align: right }
 .check-label { display: flex; align-items: center; gap: .5rem }
 .check-label input { width: auto }
 .team-fact { display: block; margin-top: .3rem; overflow-wrap: anywhere }
+.team-fields-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem }
+.team-fields { border: 1px solid var(--rule); border-radius: 4px; display: grid; gap: .65rem; min-width: 0 }
+.team-fields legend { font-weight: 600 }
+.import-panel { display: grid; gap: .75rem; padding: 1rem; background: #edf3ec; border-radius: 4px }
+.import-panel > button { justify-self: start }
+.import-row { display: flex; gap: 1rem; align-items: center; justify-content: space-between; padding: .5rem 0; border-top: 1px solid var(--rule) }
+.upcoming-sheet { max-width: 24rem; margin-bottom: 1.2rem }
+.upcoming-card h3 { margin: .6rem 0 }
+.upcoming-card .wish { margin-top: .8rem; padding: .75rem; border-left: 3px solid #b79252; background: #f4f5ee }
 .matchup-section + .matchup-section { margin-top: 1.25rem }
 .matchup-section > h3 { background: #e8f1eb; padding: .55rem .75rem }
 .game h4 { margin: 0; font-size: 1rem }
@@ -103,6 +112,8 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
   .masthead, .grid { grid-template-columns: minmax(0,1fr); gap: 1.4rem }
   .next-game { padding-left: 1rem }
   .panel { padding: 1.1rem }
+  .team-fields-grid { grid-template-columns: 1fr }
+  .import-row { flex-wrap: wrap }
   .sectionhead { flex-wrap: wrap }
 }
 @page { size: letter; margin: .6in }
