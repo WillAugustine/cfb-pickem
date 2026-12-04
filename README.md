@@ -21,6 +21,8 @@ The commissioner can search the Realtime Sports API college-football schedule fo
 
 Use Add another game or Duplicate last game to prepare several matchups, then Save games. Each accepted game is stored as it is saved. If a later draft fails validation, already saved drafts are removed from the editor and the remaining drafts stay available for correction.
 
+Commissioner Games at `/admin` creates Money Line, Over/Under, and Spread games. Select a type on each draft. For a spread, choose the favorite and enter the positive point value, such as 4.5. The separate Bracket tab at `/admin/bracket` creates playoff games and links advancing teams to earlier saved playoff games. Enter a date, kickoff time, and time zone for each game. Team details sit in side-by-side cards whose headings follow the team names.
+
 Existing group sheets and saved picks carry over as separate entries in the single league. Each migrated sheet keeps its former group name.
 
 Local records are in `data/pickem.sqlite`. The local server listens on loopback by default. Game entry and results are manual. No sports feed or paid subscription is required.

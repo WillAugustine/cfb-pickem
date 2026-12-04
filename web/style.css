@@ -84,6 +84,26 @@ th:last-child, td:last-child { text-align: right }
 .import-panel > button { justify-self: start }
 .import-row { display: flex; gap: 1rem; align-items: center; justify-content: space-between; padding: .5rem 0; border-top: 1px solid var(--rule) }
 #game-drafts form + form { border-top: 2px solid var(--rule); padding-top: 1.5rem; margin-top: 1.5rem }
+.draft-form { display: block; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden }
+.draft-header { display: flex; align-items: center; gap: .7rem; background: var(--ink); color: white; padding: .7rem; flex-wrap: wrap }
+.draft-header button:first-of-type { margin-left: auto }
+.draft-number { font-family: var(--varsity); font-weight: 400 }
+.draft-body { display: grid; gap: 1rem; padding: 1rem }
+.form-row { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .8rem }
+.form-row:has([name="gameDate"]) { grid-template-columns: repeat(3,minmax(0,1fr)) }
+.type-picker { display: flex; gap: 0; border: 0; padding: 0; margin: 0 }
+.type-picker legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0) }
+.type-picker label { display: inline-flex; cursor: pointer; padding: .3rem .5rem; border: 1px solid #8b9f92; font-size: .82rem; color: white }
+.type-picker label:has(:checked) { background: #ffe0a1; color: var(--ink) }
+.type-picker input { position: absolute; opacity: 0; width: 1px; height: 1px }
+.type-picker label:focus-within { outline: 2px solid #ffe0a1 }
+.line-fields { border: 1px solid #d3ac48; background: #fff4d7; border-radius: 4px; padding: .8rem }
+.line-fields legend { font-weight: 600 }
+.line-spread { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem }
+.line-total[hidden],.line-spread[hidden] { display: none }
+.commissioner-tabs { display: flex; gap: .8rem; margin-bottom: 1rem }
+.commissioner-tabs a { border: 1px solid var(--pine); padding: .4rem 1rem; text-decoration: none }
+.commissioner-tabs a[aria-current] { background: var(--pine); color: white }
 .upcoming-sheet { max-width: 24rem; margin-bottom: 1.2rem }
 .upcoming-card h3 { margin: .6rem 0 }
 .upcoming-card .wish { margin-top: .8rem; padding: .75rem; border-left: 3px solid #b79252; background: #f4f5ee }
@@ -114,6 +134,8 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
   .next-game { padding-left: 1rem }
   .panel { padding: 1.1rem }
   .team-fields-grid { grid-template-columns: 1fr }
+  .form-row,.form-row:has([name="gameDate"]) { grid-template-columns: 1fr }
+  .draft-header button:first-of-type { margin-left: 0 }
   .import-row { flex-wrap: wrap }
   .sectionhead { flex-wrap: wrap }
 }

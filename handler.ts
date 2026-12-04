@@ -16,7 +16,7 @@ export default {async fetch(request:Request,env:Env){
   const url=new URL(request.url),path=url.pathname;
   if(!path.startsWith('/api/')){
     if(path==='/groups'||path==='/create')return Response.redirect(new URL('/sheets',url),302);
-    const key=['/','/login','/sheets','/standings','/admin','/upcoming'].includes(path)?'/':path;
+    const key=['/','/login','/sheets','/standings','/admin','/admin/bracket','/upcoming'].includes(path)?'/':path;
     if(!Object.hasOwn(assets,key))return new Response('Page not found',{status:404});
     if(key==='/fonts/Graduate-Regular.ttf'){
       const bytes=Uint8Array.from(atob(assets[key]),char=>char.charCodeAt(0));
