@@ -470,7 +470,8 @@ function printableSheet(){
     '<button type="button" data-action="print-paper">Print / Save as PDF</button></div>'+
     '<article class="paper-sheet" aria-label="'+(saved?'Saved pick sheet':'Blank pick sheet')+'">'+
     '<div class="paper-identification">'+identity('Sheet name:',sheet?.name)+identity('Sheet owner:',sheet?state.user.name:'')+
-    identity('Email:','')+'</div><div class="paper-payments"><span>Paying via:</span>'+payments+'</div>'+
+    (saved?'':identity('Email:',''))+'</div>'+
+    (saved?'':'<div class="paper-payments"><span>Paying via:</span>'+payments+'</div>')+
     bowls+playoffBracket(false,saved?'saved':'blank')+tiebreak+
     (!state.games.length?'<p>No games are on the schedule yet.</p>':'')+'</article>';
 }
