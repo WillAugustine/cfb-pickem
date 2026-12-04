@@ -146,6 +146,13 @@ export default {async fetch(request:Request,env:Env){
     const detailNames=['location','watchOn','awayRank','homeRank','awayConference','homeConference',
       'awayRecord','homeRecord','awayConferenceRecord','homeConferenceRecord'];
     const details=detailNames.map(key=>clean(b[key],120));
+    const odds=['awayMoneyline','homeMoneyline'].map(key=>{
+      const value=b[key];
+      if(value==null||value==='')return null;
+      if(!/^[+-]?\d+$/.test(String(value))||!Number.isSafeInteger(Number(value))||Math.abs(Number(value))<100)
+        fail('Enter American moneyline odds such as +150 or -175.');
+      return Number(value);
+    });
     if(detailNames.some((key,index)=>b[key]&&details[index]!==b[key].trim()))fail('Keep game details to 120 characters.');
     if((typeof b.awayFact==='string'&&b.awayFact.trim()&&!awayFact)||(typeof b.homeFact==='string'&&b.homeFact.trim()&&!homeFact))fail('Keep each fact to 400 characters.');
     const total=section==='Over/Under'?b.total:null,spread=section==='Spreads'?b.spread:null;
@@ -154,13 +161,13 @@ export default {async fetch(request:Request,env:Env){
     if(path==='/api/game-details'){
       const result=await query(`UPDATE games SET section=?,away_fact=?,home_fact=?,total_line=?,home_spread=?,
         location=?,watch_on=?,away_rank=?,home_rank=?,away_conference=?,home_conference=?,
-        away_record=?,home_record=?,away_conference_record=?,home_conference_record=?
+        away_record=?,home_record=?,away_conference_record=?,home_conference_record=?,away_moneyline=?,home_moneyline=?
         WHERE id=? AND (section=? AND total_line IS ? AND home_spread IS ? OR
           kickoff>? AND winner IS NULL AND away_source IS NULL AND home_source IS NULL AND championship=0
           AND NOT EXISTS (SELECT 1 FROM games next WHERE next.away_source=games.id OR next.home_source=games.id)
           AND NOT EXISTS (SELECT 1 FROM sheet_picks p WHERE p.game=games.id)
           AND NOT EXISTS (SELECT 1 FROM total_picks p WHERE p.game=games.id))`,
-        section,awayFact,homeFact,total,spread,...details,clean(b.game),section,total,spread,now).run();
+        section,awayFact,homeFact,total,spread,...details,...odds,clean(b.game),section,total,spread,now).run();
       if(!result.meta.changes)fail('The matchup is unavailable or its scoring settings are locked.',409);
       return json({ok:true});
     }
@@ -175,9 +182,9 @@ export default {async fetch(request:Request,env:Env){
     }
     const made=await query(`INSERT OR IGNORE INTO games
       (id,bowl,away,home,kickoff,section,away_fact,home_fact,total_line,home_spread,away_source,home_source,championship,
-       location,watch_on,away_rank,home_rank,away_conference,home_conference,away_record,home_record,away_conference_record,home_conference_record)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      random(),bowl,away,home,kickoff,section,awayFact,homeFact,total,spread,awaySource,homeSource,championship,...details).run();
+       location,watch_on,away_rank,home_rank,away_conference,home_conference,away_record,home_record,away_conference_record,home_conference_record,away_moneyline,home_moneyline)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      random(),bowl,away,home,kickoff,section,awayFact,homeFact,total,spread,awaySource,homeSource,championship,...details,...odds).run();
     if(!made.meta.changes)fail('A championship game is already configured.',409);
     return json({ok:true})
   }

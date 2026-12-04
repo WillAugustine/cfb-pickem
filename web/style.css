@@ -100,10 +100,14 @@ th:last-child, td:last-child { text-align: right }
 .line-fields { border: 1px solid #d3ac48; background: #fff4d7; border-radius: 4px; padding: .8rem }
 .line-fields legend { font-weight: 600 }
 .line-spread { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem }
-.line-total[hidden],.line-spread[hidden] { display: none }
-.commissioner-tabs { display: flex; gap: .8rem; margin-bottom: 1rem }
-.commissioner-tabs a { border: 1px solid var(--pine); padding: .4rem 1rem; text-decoration: none }
-.commissioner-tabs a[aria-current] { background: var(--pine); color: white }
+.line-total[hidden],.line-spread[hidden],.line-moneyline[hidden] { display: none }
+.team-metadata { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .65rem }
+.commissioner-heading { background: var(--ink); color: white; padding: clamp(1rem,4vw,2rem); margin: 1.5rem 0; border-radius: 6px }
+.commissioner-heading .top { margin: 0 0 1.2rem }
+.commissioner-tabs { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .75rem }
+.commissioner-tabs a { display: grid; gap: .2rem; border: 1px solid #86998c; border-radius: 4px; padding: .85rem; color: white; text-decoration: none }
+.commissioner-tabs a span { font-size: .875rem }
+.commissioner-tabs a[aria-current] { background: #ffe0a1; border-color: #ffe0a1; color: var(--ink); text-decoration: none }
 .upcoming-sheet { max-width: 24rem; margin-bottom: 1.2rem }
 .upcoming-card h3 { margin: .6rem 0 }
 .upcoming-card .wish { margin-top: .8rem; padding: .75rem; border-left: 3px solid #b79252; background: #f4f5ee }
