@@ -268,12 +268,13 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
 .paper-sheet .bracket-scroll { text-align:left; padding-bottom:0 }
 .paper-sheet .bracket-grid { --round-width:1.63in; --round-gap:.18in; --slot-height:.21in; margin-inline:auto; padding-bottom:.42in }
 .paper-sheet .bracket-round { font:bold 10pt/1.1 "Times New Roman",Times,serif }
-.paper-sheet .bracket-matchup { border:0; border-radius:0; background:transparent; grid-template-rows:1fr 1fr auto }
-.paper-bracket-time { font-size:7.5pt; margin:.025in .05in 0 }
-.paper-bracket-slot { font-size:8.5pt; padding:.025in .05in; overflow-wrap:anywhere; border-bottom:1px solid #555; background:#fff }
-.paper-write-in { color:#555; font-style:italic }
+.paper-sheet .paper-bracket-entry { border:0; border-radius:0; background:transparent; grid-template: auto / minmax(0,1fr) 3.8em; align-content:center; gap:.05in }
+.paper-bracket-time { align-self:center; font-size:7.5pt }
+.paper-bracket-slot { font-size:8.5pt; min-height:.16in; padding:.015in .03in; overflow-wrap:anywhere; border-bottom:1px solid #222 }
+.paper-bracket-bye { margin-top:.07in }
+.paper-favorite { text-decoration:underline; text-underline-offset:.12em }
 .paper-tiebreak { break-inside:avoid }
-.paper-tiebreak .paper-identification { margin-top:.08in }
+.paper-tiebreak-fields { display:grid; grid-template-columns:2.6fr 1fr 1fr; gap:.15in; text-align:left; margin-top:.13in }
 @media screen and (max-width:760px) {
   .paper-sheet { padding:.2in }
   .paper-matchup.paper-has-total { grid-template-columns:minmax(0,1fr) .24in minmax(0,1fr) }

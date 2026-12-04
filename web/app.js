@@ -347,12 +347,29 @@ function playoffBracket(interactive,paper=null){
     (index+1)+'">'+(roundNames[index]||'Round '+(index+1))+'</h3>').join('');
   const cards=games.filter(game=>positions.has(game.id)).map(game=>{
     const {row,column}=positions.get(game.id);
+    if(paper){
+      const feeders=sources(game);
+      const pick=saved.get(game.id);
+      const winner=pick?.team||game[pick?.side];
+      const label=name=>{
+        const profile=teams.get(name);
+        return esc(profile?sheetTeamLabel(profile.game,profile.side,name):name);
+      };
+      const entry=(name,marked)=>'<div class="paper-bracket-slot">'+
+        (marked?'<mark class="paper-marked">✓ '+label(name)+'</mark>':label(name))+'</div>';
+      const next=games.find(match=>sources(match).includes(game.id));
+      const bye=next&&['away','home'].find(side=>!next[side+'_source']&&next[side]);
+      const rows=feeders.length?entry(winner||'',Boolean(winner)):
+        ['away','home'].map(side=>entry(game[side],winner===game[side])).join('')+
+        (bye?'<div class="paper-bracket-bye">'+entry(next[bye],false)+'</div>':'');
+      return '<article class="bracket-matchup paper-bracket-entry" aria-label="'+esc(game.bowl)+'" data-column="'+
+        (column+1)+'" data-row="'+(row+2)+'"><div>'+rows+'</div><small class="paper-bracket-time">'+
+        esc(eastern.format(game.kickoff))+'</small></article>';
+    }
     const picks=['away','home'].map(side=>{
       const feeder=game[side+'_source'];
       const slot=state.slots[game.id][side];
-      const name=feeder?(saved.get(feeder)?.team||(paper==='blank'?null:slot.actual)):game[side];
-      if(paper&&!name)return '<div class="paper-bracket-slot paper-write-in">'+
-        esc(byId.get(feeder)?.bowl?'Winner advances':'')+'</div>';
+      const name=feeder?(saved.get(feeder)?.team||slot.actual):game[side];
       if(!name)return '<div class="bracket-tbd">Winner of '+esc(byId.get(feeder)?.bowl||'previous game')+'</div>';
       const profile=teams.get(name);
       const metadata=profile?.game||game;
@@ -361,10 +378,6 @@ function playoffBracket(interactive,paper=null){
       const record=metadata[key+'_record'];
       const pick=saved.get(game.id);
       const selected=pick?.team?pick.team===name:pick?.side===side;
-      if(paper){
-        const label=esc(sheetTeamLabel(metadata,key,name));
-        return '<div class="paper-bracket-slot">'+(selected?'<mark class="paper-marked">✓ '+label+'</mark>':label)+'</div>';
-      }
       const disabled=!interactive||game.kickoff<=Date.now()||game.winner||!slot.viable.includes(name);
       return '<div class="bracket-team"><button class="bracket-pick '+(selected?'chosen':'secondary')+'" aria-pressed="'+
         Boolean(selected)+'" data-game="'+esc(game.id)+'" data-side="'+side+'" data-team="'+esc(name)+'" '+(feeder?'data-feed ':'')+
@@ -373,8 +386,7 @@ function playoffBracket(interactive,paper=null){
         '<button class="team-info secondary noprint" type="button" data-info-game="'+esc(metadata.id)+'" data-info-side="'+key+
         '" aria-label="About '+esc(name)+'" title="Team information">ⓘ</button></div>';
     }).join('');
-    const kickoff=paper?'<small class="paper-bracket-time">'+esc(eastern.format(game.kickoff))+'</small>':'';
-    return '<article class="bracket-matchup" aria-label="'+esc(game.bowl)+'" data-column="'+(column+1)+'" data-row="'+(row+2)+'">'+picks+kickoff+'</article>';
+    return '<article class="bracket-matchup" aria-label="'+esc(game.bowl)+'" data-column="'+(column+1)+'" data-row="'+(row+2)+'">'+picks+'</article>';
   }).join('');
   const connectors=games.flatMap(game=>{
     const target=positions.get(game.id);
@@ -385,7 +397,7 @@ function playoffBracket(interactive,paper=null){
     });
   }).join('');
   const bracket='<div class="bracket-scroll" tabindex="0" aria-label="Playoff bracket, scroll to see later rounds"><div class="bracket-grid" data-columns="'+
-    columnCount+'">'+headings+connectors+cards+'</div></div>';
+    columnCount+'">'+(paper?'':headings+connectors)+cards+'</div></div>';
   if(paper)return '<section class="paper-section"><h2>College Football Playoff Bracket</h2>'+
     '<p class="paper-instructions">Circle your first-round winners and write in the teams that advance. Each correct pick is worth 2 points.</p>'+bracket+'</section>';
   return panel('College Football Playoff','<p class="bracket-help">Pick a winner to advance them. Changing an earlier winner clears affected later picks that are still open.</p>'+
@@ -396,9 +408,12 @@ function paperMatchup(game,saved,teamPicks,totalPicks){
   const lineNumber=value=>value>0?'+'+value:String(value);
   function team(side){
     const spread=game.home_spread;
-    const line=spread!=null?(side==='home'?spread:-spread):game[side+'_moneyline'];
+    const signedSpread=side==='home'?spread:-spread;
+    const line=spread!=null
+      ?(signedSpread<0?' <span class="paper-favorite">'+esc(signedSpread)+'</span>':'')
+      :(game[side+'_moneyline']==null?'':' '+esc(lineNumber(game[side+'_moneyline'])));
     const picked=saved&&teamPicks.get(game.id)===side;
-    const label=esc(sheetTeamLabel(game,side,game[side]))+(line==null?'':' '+esc(lineNumber(line)));
+    const label=esc(sheetTeamLabel(game,side,game[side]))+line;
     return '<div class="paper-team paper-'+side+'"><strong>'+
       (picked?'<mark class="paper-marked">✓ '+label+'</mark>':label)+'</strong>'+
       (game[side+'_fact']?'<p>'+esc(game[side+'_fact'])+'</p>':'')+'</div>';
@@ -440,7 +455,7 @@ function printableSheet(){
     'Money Line':'<p>Circle your pick to win each game. Each correct pick is worth 2 points.</p>',
     'Over/Under':'<p>Make <strong>both</strong> picks for each game.</p><ol><li>Circle the team you think will win (2 points).</li>'+
       '<li>Circle Under or Over for the combined score (1 point).</li></ol>',
-    'Spreads':'<p>Circle the team you think will cover the spread. Each correct pick is worth 2 points.</p>'
+    'Spreads':'<p>Circle the team you think will cover. The favorite is marked with an underlined spread. Each correct pick is worth 2 points.</p>'
   };
   const bowls=[...groups].filter(([,games])=>games.length).map(([section,games])=>
     '<section class="paper-section"><div class="paper-instructions"><h2>'+esc(section)+'</h2>'+
@@ -448,7 +463,8 @@ function printableSheet(){
     games.map(game=>paperMatchup(game,saved,teamPicks,totalPicks)).join('')+'</section>').join('');
   const guess=saved?state.guess:null;
   const tiebreak=state.games.some(game=>game.championship)?'<section class="paper-section paper-tiebreak"><h2>Tie Breaker</h2>'+
-    '<p>Predict the final score of the national championship.</p><div class="paper-identification">'+
+    '<p>This only applies when sheets finish with equal points.</p><div class="paper-tiebreak-fields">'+
+    '<strong>What will be the final score of the national championship?</strong>'+
     identity('Winner:',guess?.winning,true)+identity('Loser:',guess?.losing,true)+'</div></section>':'';
   return '<div class="paper-toolbar noprint"><a href="/sheets">Back to My Pick Sheets</a>'+
     '<button type="button" data-action="print-paper">Print / Save as PDF</button></div>'+
