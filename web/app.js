@@ -23,7 +23,7 @@ const sheetsLocked=()=>state.sheetDeadline!=null&&Date.now()>=state.sheetDeadlin
 
 async function refresh() {
   const id = printParams?.get('sheet') || localStorage.getItem('activeSheet') || '';
-  const response = await fetch('/api/state?sheet='+encodeURIComponent(id));
+  const response = await fetch('/api/state?sheet='+encodeURIComponent(id)+(printParams?.has('all')?'&print=all':''));
   if (!response.ok) throw Error('Could not load the bowl board. Refresh to retry.');
   state = await response.json();
   render();
@@ -355,7 +355,7 @@ function sheetsPage(){
     '<dialog id="bracket-team-info"><div class="team-dialog-body"></div><form method="dialog"><button>Close</button></form></dialog>';
 }
 
-function playoffBracket(interactive,paper=null){
+function playoffBracket(interactive,paper=null, sheetPicks=state.picks){
   const games=state.games.filter(game=>game.section===playoffSection);
   if(!games.length)return '';
   const byId=new Map(games.map(game=>[game.id,game]));
@@ -365,7 +365,7 @@ function playoffBracket(interactive,paper=null){
       if(!game[side+'_source']&&game[side])teams.set(game[side],{game,side});
     }
   }
-  const saved=new Map((paper==='blank'?[]:state.picks).map(pick=>[pick.game,pick]));
+  const saved=new Map((paper==='blank'?[]:sheetPicks).map(pick=>[pick.game,pick]));
   const positions=new Map();
   const sources=game=>[game.away_source,game.home_source].filter(id=>byId.has(id));
   const feederIds=new Set(games.flatMap(sources));
@@ -395,7 +395,7 @@ function playoffBracket(interactive,paper=null){
         return esc(profile?sheetTeamLabel(profile.game,profile.side,name):name);
       };
       const entry=(name,marked)=>'<div class="paper-bracket-slot">'+
-        (marked?'<mark class="paper-marked">✓ '+label(name)+'</mark>':label(name))+'</div>';
+        (marked?'<mark class="paper-marked">'+label(name)+'</mark>':label(name))+'</div>';
       const next=games.find(match=>sources(match).includes(game.id));
       const bye=next&&['away','home'].find(side=>!next[side+'_source']&&next[side]);
       const rows=feeders.length?entry(winner||'',Boolean(winner)):
@@ -456,14 +456,14 @@ function paperMatchup(game,saved,teamPicks,totalPicks){
     const picked=saved&&teamPicks.get(game.id)===side;
     const label=esc(sheetTeamLabel(game,side,game[side]))+line;
     return '<div class="paper-team paper-'+side+'"><strong>'+
-      (picked?'<mark class="paper-marked">✓ '+label+'</mark>':label)+'</strong>'+
+      (picked?'<mark class="paper-marked">'+label+'</mark>':label)+'</strong>'+
       (game[side+'_fact']?'<p>'+esc(game[side+'_fact'])+'</p>':'')+'</div>';
   }
   const total=game.total_line;
   const totalOptions=['under','over'].map(side=>{
     const picked=saved&&totalPicks.get(game.id)===side;
     const label=side==='under'?'Under':'Over';
-    return picked?'<mark class="paper-marked">✓ '+label+'</mark>':'<span>'+label+'</span>';
+    return '<span>'+(picked?'<mark class="paper-marked">'+label+'</mark>':label)+'</span>';
   }).join('');
   const shared=[game.location,game.watch_on?'Watch on '+game.watch_on:''].filter(Boolean);
   return '<article class="paper-game"><h3>'+esc(game.bowl)+' ('+esc(eastern.format(game.kickoff))+')</h3>'+
@@ -476,16 +476,27 @@ function paperMatchup(game,saved,teamPicks,totalPicks){
 
 function printableSheet(){
   const requested=printParams.get('sheet');
-  const saved=requested!==null;
-  const sheet=saved&&state.sheet?.id===requested?state.sheet:null;
-  if(saved&&!sheet)return '<p>Saved sheet unavailable. Sign in as its owner and open it again from My Pick Sheets.</p>';
+  const all=printParams.has('all');
+  const saved=all||requested!==null;
+  const entries=all?state.printSheets||[]:requested&&state.sheet?.id===requested?[state]:saved?[]:[{}];
+  const choices=saved&&state.sheets.length?'<label>Sheet<select id="print-sheet-select">'+
+    (all?'<option selected value="">All sheets</option>':'')+state.sheets.map(sheet=>'<option value="'+esc(sheet.id)+'" '+
+      (sheet.id===requested?'selected':'')+'>'+esc(sheet.name)+'</option>').join('')+'</select></label>'+
+    (!all?'<a class="button secondary" href="/sheets/print?all=1">Print all sheets</a>':''):'';
+  return '<div class="paper-toolbar noprint"><a href="/sheets">Back to My Pick Sheets</a>'+choices+
+    (entries.length?'<button type="button" data-action="print-paper">Print / Save as PDF</button>':'')+'</div>'+
+    (entries.length?entries.map(paperDocument).join(''):'<p>No saved sheets are available. Sign in as the sheet owner.</p>');
+}
+
+function paperDocument({sheet=null,picks=[],totals=[],guess=null}){
+  const saved=Boolean(sheet);
   const identity=(label,value,highlight=false)=>'<div class="paper-field"><span>'+label+'</span><span class="paper-fill">'+
     (highlight&&value!=null?'<mark class="paper-marked">'+esc(value)+'</mark>':esc(value))+'</span></div>';
   const payments=paymentOptions.map(([key,label])=>'<span><span class="paper-checkbox" aria-hidden="true">'+
     (sheet?.payment_method===key?'✓':'')+'</span> '+esc(key==='fun'?'Not Paying':label)+
     (key==='other'?': <span class="paper-fill paper-other">'+esc(sheet?.payment_other)+'</span>':'')+'</span>').join('');
-  const teamPicks=new Map(state.picks.map(pick=>[pick.game,pick.side]));
-  const totalPicks=new Map(state.totals.map(pick=>[pick.game,pick.side]));
+  const teamPicks=new Map(picks.map(pick=>[pick.game,pick.side]));
+  const totalPicks=new Map(totals.map(pick=>[pick.game,pick.side]));
   const groups=new Map(sections.filter(section=>section!==playoffSection).map(section=>[section,[]]));
   for(const game of state.games){
     if(game.section===playoffSection)continue;
@@ -502,24 +513,20 @@ function printableSheet(){
     '<section class="paper-section"><div class="paper-instructions"><h2>'+esc(section)+'</h2>'+
     (instructions[section]||instructions['Money Line'])+'</div>'+
     games.map(game=>paperMatchup(game,saved,teamPicks,totalPicks)).join('')+'</section>').join('');
-  const guess=saved?state.guess:null;
   const tiebreak=state.games.some(game=>game.championship)?'<section class="paper-section paper-tiebreak"><h2>Tie Breaker</h2>'+
     '<p>This only applies when sheets finish with equal points.</p><div class="paper-tiebreak-fields">'+
     '<strong>What will be the final score of the national championship?</strong>'+
     identity('Winner:',guess?.winning,true)+identity('Loser:',guess?.losing,true)+'</div></section>':'';
-  return '<div class="paper-toolbar noprint"><a href="/sheets">Back to My Pick Sheets</a>'+
-    '<button type="button" data-action="print-paper">Print / Save as PDF</button></div>'+
-    '<article class="paper-sheet" aria-label="'+(saved?'Saved pick sheet':'Blank pick sheet')+'">'+
+  return '<article class="paper-sheet" aria-label="'+(saved?'Saved pick sheet':'Blank pick sheet')+'">'+
     '<div class="paper-identification">'+identity('Sheet name:',sheet?.name)+identity('Sheet owner:',sheet?state.user.name:'')+
     (saved?'':identity('Email:',''))+'</div>'+
     (saved?'':'<div class="paper-payments"><span>Paying via:</span>'+payments+'</div>')+
-    bowls+playoffBracket(false,saved?'saved':'blank')+tiebreak+
+    bowls+playoffBracket(false,saved?'saved':'blank',picks)+tiebreak+
     (!state.games.length?'<p>No games are on the schedule yet.</p>':'')+'</article>';
 }
 
 function positionBracket(){
-  const grid=main.querySelector('.bracket-grid');
-  if(!grid)return;
+  for(const grid of main.querySelectorAll('.bracket-grid')){
   grid.style.setProperty('--rounds',grid.dataset.columns);
   for(const cell of grid.querySelectorAll('[data-column]')){
     cell.style.gridColumn=cell.dataset.column;
@@ -529,6 +536,7 @@ function positionBracket(){
       cell.style.setProperty('--advance-distance',Math.abs(Number(cell.dataset.delta)));
       cell.classList.toggle('connector-up',Number(cell.dataset.delta)<0);
     }
+  }
   }
 }
 
@@ -595,7 +603,7 @@ function render() {
   const user = state.user;
   if(printRoute){
     document.body.classList.add('print-document');
-    document.title=printParams.has('sheet')?'Saved Pick Sheet':'Blank Pick Sheet';
+    document.title=printParams.has('all')?'All Pick Sheets':printParams.has('sheet')?'Saved Pick Sheet':'Blank Pick Sheet';
     main.innerHTML=printableSheet();
     positionBracket();
     return;
@@ -672,6 +680,8 @@ document.addEventListener('submit',event=>{
   mutate(form.dataset.op,data);
 });
 document.addEventListener('change',event=>{
+  if(event.target.id==='print-sheet-select'&&event.target.value)
+    location.assign('/sheets/print?sheet='+encodeURIComponent(event.target.value));
   if(event.target.name==='paymentMethod')syncPayment(event.target.form);
   if(event.target.id==='sheet'){
     localStorage.setItem('activeSheet',event.target.value);

@@ -174,8 +174,18 @@ export default {async fetch(request:Request,env:Env){
       own.rank=standings?.rank??null;
     }
     const deadline=await query(`SELECT MIN(kickoff) AS kickoff FROM (${kickoffs})`).first();
+    let printSheets;
+    if(user&&url.searchParams.get('print')==='all'){
+      const [allPicks,allTotals,allGuesses]=await Promise.all([
+        query('SELECT p.sheet,p.game,p.side,p.team FROM sheet_picks p JOIN sheets s ON s.id=p.sheet WHERE s.uid=?',user.id).all(),
+        query('SELECT p.sheet,p.game,p.side FROM total_picks p JOIN sheets s ON s.id=p.sheet WHERE s.uid=?',user.id).all(),
+        query('SELECT p.sheet,p.winning,p.losing FROM score_guesses p JOIN sheets s ON s.id=p.sheet WHERE s.uid=?',user.id).all()
+      ]);
+      printSheets=sheets.map(entry=>({sheet:entry,picks:allPicks.results.filter(pick=>pick.sheet===entry.id),
+        totals:allTotals.results.filter(pick=>pick.sheet===entry.id),guess:allGuesses.results.find(pick=>pick.sheet===entry.id)}));
+    }
     return json({user,sheets,sheet,games,picks,totals,guess,payment,sheetDeadline:deadline?.kickoff??null,
-      slots:Object.fromEntries(slots),ranks:ranks.map(({id,...entry})=>entry),now})
+      slots:Object.fromEntries(slots),ranks:ranks.map(({id,...entry})=>entry),printSheets,now})
   }
   if(request.method!=='POST')return json({error:'Unknown endpoint'},404);
   if(request.headers.get('Origin')!==url.origin || !request.headers.get('content-type')?.startsWith('application/json'))fail('Request origin rejected',403);

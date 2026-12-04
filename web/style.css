@@ -312,3 +312,10 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
 .lineup-game p { margin-top:.3rem }
 .lineup-game details { margin:.65rem 0 }
 .remove-lineup { color:#892e24; border-color:#a85045 }
+
+.paper-toolbar label { min-width:10rem }
+.paper-total > div > span { white-space:nowrap; flex:1; text-align:center }
+.paper-sheet + .paper-sheet { margin-top:1rem }
+@media print {
+  .paper-sheet + .paper-sheet { margin-top:0; page-break-before:right; break-before:right }
+}
