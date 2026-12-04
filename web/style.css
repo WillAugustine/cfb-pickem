@@ -72,6 +72,14 @@ th:last-child, td:last-child { text-align: right }
 .tag { color: var(--pine); background: #e8f1eb; padding: .18rem .55rem; border-radius: 3px }
 .choices { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .65rem; margin-top: .65rem }
 .choices button { text-align: left; overflow-wrap: anywhere }
+.team button { width: 100% }
+.team-fact { display: block; margin-top: .3rem; overflow-wrap: anywhere }
+.matchup-section + .matchup-section { margin-top: 1.25rem }
+.matchup-section > h3 { background: #e8f1eb; padding: .55rem .75rem }
+.game h4 { margin: 0; font-size: 1rem }
+textarea { width: 100%; padding: .55rem; border: 1px solid #86998c; border-radius: 4px; color: var(--ink); font: inherit; resize: vertical }
+details + details { margin-top: .65rem }
+summary { cursor: pointer }
 .choices .secondary { border-color: var(--rule); color: var(--ink) }
 .chosen { background: var(--pine); color: white }
 .chosen::before { content: '✓ '; }
@@ -99,7 +107,11 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
   header, footer, .noprint, #status { display: none !important }
   main { width: 100% }
   body, .panel { background: white; color: black; border: 0; padding: 0 }
-  .printonly { display: block }
+  .print-blank .blank-sheet-details { display: block }
+  .print-blank .saved-sheet-details { display: none }
+  .matchup-section > h3 { break-after: avoid }
   .game { break-inside: avoid }
   .chosen { color: black; border: 2px solid black; background: white }
+  .print-blank .choices button { color: black; border: 1px solid #777; background: white }
+  .print-blank .choices button::before { content: '□ ' }
 }

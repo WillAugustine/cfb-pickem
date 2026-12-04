@@ -1,16 +1,19 @@
 # Bowl Board
 
-A college football bowl pick’em site for groups. Each player has one sheet per group. Select a team to save a pick immediately. The server locks each game at kickoff and awards one point per correct pick. Tied scores share a rank.
+A college football bowl pick'em site for a single league. An account can create multiple named sheets. Select a team to save a pick immediately. The server locks each game at kickoff and awards one point per correct pick. Tied scores share a rank. Possible points remaining counts saved picks in games without a recorded winner.
 
 ## Run locally
 
 Install Node.js 24 LTS, open a terminal in the repository and run `npm start`. Visit http://localhost:3000. There are no npm dependencies. You can also run `node local.mjs` directly. Use `npm run build` to generate the deployment bundle.
 
 1. Sign up with a username and a password of at least 12 characters.
-2. Create a group and share its invite code.
+2. Open My sheets and create a named entry. All signed-in players use the same league.
 3. To become the local commissioner, run `npm run admin -- "Your username"` in the repository after registering. Open Commissioner in the footer to add bowl matchups and kickoff times.
-4. Open My sheet, choose the group, and select a team for each game. Print / PDF opens the browser print dialog. Choose Save as PDF for a digital copy.
-5. Enter the winner after kickoff on the Commissioner page. The group's standings update when players open or refresh the page.
+4. On the Commissioner page, assign each game to a section and add a fun fact for each team. Use Matchup details to edit these later. Section names organize winner picks.
+5. Select a sheet and make your picks. Use Print blank sheet or Print saved sheet, then choose Save as PDF for a US Letter copy.
+6. Enter the winner after kickoff on the Commissioner page. League standings update when players open or refresh the page.
+
+Existing group sheets and saved picks carry over as separate entries in the single league. Each migrated sheet keeps its former group name.
 
 Local records are in `data/pickem.sqlite`. The local server listens on loopback by default. Game entry and results are manual. No sports feed or paid subscription is required.
 

@@ -4,9 +4,14 @@ mkdirSync('data',{recursive:true});
 export const db=new DatabaseSync('data/pickem.sqlite');
 db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
 try {
-  if(!db.prepare('PRAGMA user_version').get().user_version){
+  const version=db.prepare('PRAGMA user_version').get().user_version;
+  if(version<1){
     db.exec(readFileSync('drizzle/0000_field.sql','utf8'));
     db.exec('PRAGMA user_version=1');
+  }
+  if(version<2){
+    db.exec(readFileSync('drizzle/0001_league_sheets.sql','utf8'));
+    db.exec('PRAGMA user_version=2');
   }
   db.exec('COMMIT');
 } catch(error){db.exec('ROLLBACK');throw error}

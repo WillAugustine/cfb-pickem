@@ -15,7 +15,8 @@ export default {async fetch(request:Request,env:Env){
  try {
   const url=new URL(request.url),path=url.pathname;
   if(!path.startsWith('/api/')){
-    const key=['/','/login','/groups','/sheets','/standings','/admin','/create'].includes(path)?'/':path;
+    if(path==='/groups'||path==='/create')return Response.redirect(new URL('/sheets',url),302);
+    const key=['/','/login','/sheets','/standings','/admin'].includes(path)?'/':path;
     if(!Object.hasOwn(assets,key))return new Response('Page not found',{status:404});
     if(key==='/fonts/Graduate-Regular.ttf'){
       const bytes=Uint8Array.from(atob(assets[key]),char=>char.charCodeAt(0));
@@ -29,11 +30,14 @@ export default {async fetch(request:Request,env:Env){
   const user=await query('SELECT u.id,u.name,u.admin FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token=? AND s.expires>?',token,now).first();
   if(request.method==='GET' && path==='/api/state'){
     const games=(await query('SELECT * FROM games ORDER BY kickoff,id').all()).results;
-    const pools=user?(await query('SELECT p.* FROM pools p JOIN members m ON m.pool=p.id WHERE m.uid=? ORDER BY p.name',user.id).all()).results:[];
-    const pool=pools.find(p=>p.id===url.searchParams.get('pool'))||pools[0];
-    const picks=pool?(await query('SELECT game,side FROM picks WHERE pool=? AND uid=?',pool.id,user.id).all()).results:[];
-    const ranks=pool?(await query(`SELECT u.name, COUNT(g.winner) AS graded, SUM(CASE WHEN g.winner=p.side THEN 1 ELSE 0 END) AS points FROM members m JOIN users u ON u.id=m.uid LEFT JOIN picks p ON p.pool=m.pool AND p.uid=u.id LEFT JOIN games g ON g.id=p.game WHERE m.pool=? GROUP BY u.id ORDER BY points DESC,u.name`,pool.id).all()).results:[];
-    return json({user,pools,pool,games,picks,ranks,now})
+    const sheets=user?(await query('SELECT id,name FROM sheets WHERE uid=? ORDER BY name,id',user.id).all()).results:[];
+    const sheet=sheets.find(entry=>entry.id===url.searchParams.get('sheet'))||sheets[0];
+    const picks=sheet?(await query('SELECT game,side FROM sheet_picks WHERE sheet=?',sheet.id).all()).results:[];
+    const ranks=user?(await query(`SELECT s.name,u.name AS owner,
+      SUM(CASE WHEN g.winner=p.side THEN 1 ELSE 0 END) AS points, SUM(CASE WHEN g.winner IS NULL THEN 1 ELSE 0 END) AS remaining
+      FROM sheets s JOIN users u ON u.id=s.uid JOIN sheet_picks p ON p.sheet=s.id
+      JOIN games g ON g.id=p.game GROUP BY s.id ORDER BY points DESC,s.name,u.name,s.id`).all()).results:[];
+    return json({user,sheets,sheet,games,picks,ranks,now})
   }
   if(request.method!=='POST')return json({error:'Unknown endpoint'},404);
   if(request.headers.get('Origin')!==url.origin || !request.headers.get('content-type')?.startsWith('application/json'))fail('Request origin rejected',403);
@@ -63,26 +67,35 @@ export default {async fetch(request:Request,env:Env){
     if(!env.ADMIN_SETUP_KEY||env.ADMIN_SETUP_KEY.length<24||b.key!==env.ADMIN_SETUP_KEY)fail('Admin key rejected.',403);
     await query('UPDATE users SET admin=1 WHERE id=?',user.id).run();return json({ok:true})
   }
-  if(path==='/api/create'){
-    if(!name)fail('Enter a group name.');
+  if(path==='/api/sheet'){
+    if(!name)fail('Enter a sheet name of up to 40 characters.');
     const id=random();
-    await env.DB.batch([query('INSERT INTO pools VALUES(?,?,?)',id,name,random().replaceAll('-','').slice(0,12).toUpperCase()),query('INSERT INTO members VALUES(?,?)',id,user.id)]);
-    return json({pool:id})
-  }
-  if(path==='/api/join'){
-    const pool=await query('SELECT id FROM pools WHERE code=?',clean(b.code,24).toUpperCase()).first();if(!pool)fail('Check your group code.');
-    await query('INSERT OR IGNORE INTO members VALUES(?,?)',pool.id,user.id).run();return json({pool:pool.id})
+    await query('INSERT INTO sheets (id,uid,name) VALUES(?,?,?)',id,user.id,name).run();
+    return json({sheet:id});
   }
   if(path==='/api/pick'){
     if(!['away','home'].includes(b.side))fail('Choose a team.');
-    const saved=await query(`INSERT INTO picks SELECT m.pool,m.uid,g.id,? FROM members m JOIN games g ON g.id=? WHERE m.pool=? AND m.uid=? AND g.kickoff>? AND g.winner IS NULL ON CONFLICT(pool,uid,game) DO UPDATE SET side=excluded.side`,b.side,clean(b.game),clean(b.pool),user.id,Date.now()).run();
-    if(!saved.meta.changes)fail('This game is locked or your group is unavailable.',409);return json({ok:true})
+    const saved=await query(`INSERT INTO sheet_picks (sheet,game,side)
+      SELECT s.id,g.id,? FROM sheets s JOIN games g ON g.id=?
+      WHERE s.id=? AND s.uid=? AND g.kickoff>? AND g.winner IS NULL
+      ON CONFLICT(sheet,game) DO UPDATE SET side=excluded.side`,
+      b.side,clean(b.game),clean(b.sheet),user.id,Date.now()).run();
+    if(!saved.meta.changes)fail('This game is locked or the sheet is unavailable.',409);
+    return json({ok:true})
   }
   if(!user.admin)fail('Admin access required.',403);
-  if(path==='/api/game'){
+  if(path==='/api/game'||path==='/api/game-details'){
+    const section=clean(b.section,60)||'Money Line';
+    const awayFact=clean(b.awayFact,400),homeFact=clean(b.homeFact,400);
+    if((b.awayFact?.trim()&&!awayFact)||(b.homeFact?.trim()&&!homeFact))fail('Keep each fact to 400 characters.');
+    if(path==='/api/game-details'){
+      const result=await query('UPDATE games SET section=?,away_fact=?,home_fact=? WHERE id=?',section,awayFact,homeFact,clean(b.game)).run();
+      if(!result.meta.changes)fail('Matchup not found.',404);
+      return json({ok:true});
+    }
     const bowl=clean(b.bowl),away=clean(b.away),home=clean(b.home),kickoff=Number(b.kickoff);
     if(!bowl||!away||!home||away.toLowerCase()===home.toLowerCase()||!Number.isSafeInteger(kickoff)||kickoff<=now||kickoff>8640000000000000)fail('Enter a bowl, two different teams and a future kickoff.');
-    await query('INSERT INTO games VALUES(?,?,?,?,?,NULL)',random(),bowl,away,home,kickoff).run();return json({ok:true})
+    await query('INSERT INTO games (id,bowl,away,home,kickoff,section,away_fact,home_fact) VALUES(?,?,?,?,?,?,?,?)',random(),bowl,away,home,kickoff,section,awayFact,homeFact).run();return json({ok:true})
   }
   if(path==='/api/result'){
     if(!['away','home'].includes(b.side))fail('Choose a winner.');
