@@ -1,7 +1,7 @@
 const main=document.querySelector('#main'),status=document.querySelector('#status'),path=location.pathname;
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let state,register=false,busy=false;
-const fmt=ms=>new Date(ms).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+const fmt=ms=>new Date(ms).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/New_York',timeZoneName:'short'});
 const action=(url,label)=>'<a class="button" href="'+url+'">'+label+'</a>';
 const field=(label,name,type='text',extra='')=>'<label>'+label+'<input required type="'+type+'" name="'+name+'" '+extra+'></label>';
 const form=(op,body,label)=>'<form data-op="'+op+'">'+body+'<button>'+label+'</button></form>';
@@ -13,7 +13,7 @@ async function refresh(){
  state=await res.json();render()
 }
 function games(interactive){
- if(!state.games.length)return '<p class="muted">The slate is open for scheduling. Games will appear here when the commissioner adds them.</p>';
+ if(!state.games.length)return '<p class="muted">No bowl games scheduled yet.</p>';
  return state.games.map(g=>{
  const selected=state.picks.find(p=>p.game===g.id)?.side;
  const locked=g.kickoff<=Date.now()||g.winner;
@@ -31,7 +31,13 @@ function render(){
  document.querySelector('#account').innerHTML=u?esc(u.name)+' <button class="quiet" data-action="logout">Sign out</button>':action('/login','Sign in');
  document.querySelectorAll('nav a').forEach(a=>{if(a.pathname===path)a.setAttribute('aria-current','page')});
  if(path==='/'){
- main.innerHTML='<section class="hero"><div class="hero-content"><span class="eyebrow">College football pick’em</span><h1>Bowl Board</h1><p>Pick the winners. Take on your group all bowl season.</p>'+action(!u?'/login':p?'/sheets':'/groups',!u?'Join the competition':p?'Open my sheet':'Find a group')+'</div><div class="pitch" aria-hidden="true"><i class="fieldball"></i></div></section><div class="grid">'+panel('Bowl slate',games(false))+'<aside>'+board()+'<p>One correct pick earns one point. Each game locks at kickoff.</p></aside></div>';return
+ const upcoming=state.games.find(game=>game.kickoff>state.now && !game.winner);
+ const nextGame=upcoming
+   ? '<h2>'+esc(upcoming.bowl)+'</h2><p>'+esc(upcoming.away)+' vs. '+esc(upcoming.home)+'</p><small>'+esc(fmt(upcoming.kickoff))+'</small>'
+   : '<h2>Schedule pending</h2><p>The commissioner hasn’t posted the next kickoff yet.</p>';
+ const destination=!u?'/login':p?'/sheets':'/groups';
+ const label=!u?'Sign in to play':p?'Open my sheet':'Find a group';
+ main.innerHTML='<section class="masthead"><div><span class="eyebrow">College football pick’em</span><h1>Bowl Board</h1><p>Your bowl picks and group standings.</p>'+action(destination,label)+'</div><aside class="next-game"><span class="eyebrow">Next kickoff</span>'+nextGame+'</aside></section><div class="grid">'+panel('Bowl schedule',games(false))+'<aside>'+board()+'<p class="rules">One point per correct winner. Picks lock at kickoff.</p></aside></div>';return
  }
  if(!u){main.innerHTML=auth();return}
  if(path==='/login'){location.replace('/groups');return}
