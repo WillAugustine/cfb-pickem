@@ -1,0 +1,23 @@
+import {DatabaseSync} from 'node:sqlite';
+import {mkdirSync,readFileSync} from 'node:fs';
+mkdirSync('data',{recursive:true});
+export const db=new DatabaseSync('data/pickem.sqlite');
+db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
+try {
+  if(!db.prepare('PRAGMA user_version').get().user_version){
+    db.exec(readFileSync('drizzle/0000_field.sql','utf8'));
+    db.exec('PRAGMA user_version=1');
+  }
+  db.exec('COMMIT');
+} catch(error){db.exec('ROLLBACK');throw error}
+export const DB={prepare(sql){
+  return {bind(...args){return {
+    first:()=>db.prepare(sql).get(...args),
+    all:()=>({results:db.prepare(sql).all(...args)}),
+    run:()=>({meta:{changes:db.prepare(sql).run(...args).changes}})
+  }}}
+},batch(statements){
+  db.exec('BEGIN IMMEDIATE');
+  try {const rows=statements.map(s=>s.run());db.exec('COMMIT');return rows}
+  catch(e){db.exec('ROLLBACK');throw e}
+}};
