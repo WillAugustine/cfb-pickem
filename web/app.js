@@ -361,8 +361,10 @@ function playoffBracket(interactive,paper=null){
       const record=metadata[key+'_record'];
       const pick=saved.get(game.id);
       const selected=pick?.team?pick.team===name:pick?.side===side;
-      if(paper)return '<div class="paper-bracket-slot'+(selected?' paper-marked':'')+'">'+
-        (selected?'<span aria-hidden="true">✓ </span>':'')+esc(sheetTeamLabel(metadata,key,name))+'</div>';
+      if(paper){
+        const label=esc(sheetTeamLabel(metadata,key,name));
+        return '<div class="paper-bracket-slot">'+(selected?'<mark class="paper-marked">✓ '+label+'</mark>':label)+'</div>';
+      }
       const disabled=!interactive||game.kickoff<=Date.now()||game.winner||!slot.viable.includes(name);
       return '<div class="bracket-team"><button class="bracket-pick '+(selected?'chosen':'secondary')+'" aria-pressed="'+
         Boolean(selected)+'" data-game="'+esc(game.id)+'" data-side="'+side+'" data-team="'+esc(name)+'" '+(feeder?'data-feed ':'')+
@@ -396,14 +398,16 @@ function paperMatchup(game,saved,teamPicks,totalPicks){
     const spread=game.home_spread;
     const line=spread!=null?(side==='home'?spread:-spread):game[side+'_moneyline'];
     const picked=saved&&teamPicks.get(game.id)===side;
-    return '<div class="paper-team paper-'+side+'"><strong'+(picked?' class="paper-marked"':'')+'>'+
-      (picked?'✓ ':'')+esc(sheetTeamLabel(game,side,game[side]))+(line==null?'':' '+esc(lineNumber(line)))+'</strong>'+
+    const label=esc(sheetTeamLabel(game,side,game[side]))+(line==null?'':' '+esc(lineNumber(line)));
+    return '<div class="paper-team paper-'+side+'"><strong>'+
+      (picked?'<mark class="paper-marked">✓ '+label+'</mark>':label)+'</strong>'+
       (game[side+'_fact']?'<p>'+esc(game[side+'_fact'])+'</p>':'')+'</div>';
   }
   const total=game.total_line;
   const totalOptions=['under','over'].map(side=>{
     const picked=saved&&totalPicks.get(game.id)===side;
-    return '<span'+(picked?' class="paper-marked"':'')+'>'+(picked?'✓ ':'')+(side==='under'?'Under':'Over')+'</span>';
+    const label=side==='under'?'Under':'Over';
+    return picked?'<mark class="paper-marked">✓ '+label+'</mark>':'<span>'+label+'</span>';
   }).join('');
   const shared=[game.location,game.watch_on?'Watch on '+game.watch_on:''].filter(Boolean);
   return '<article class="paper-game"><h3>'+esc(game.bowl)+' ('+esc(eastern.format(game.kickoff))+')</h3>'+
@@ -419,7 +423,8 @@ function printableSheet(){
   const saved=requested!==null;
   const sheet=saved&&state.sheet?.id===requested?state.sheet:null;
   if(saved&&!sheet)return '<p>Saved sheet unavailable. Sign in as its owner and open it again from My Pick Sheets.</p>';
-  const identity=(label,value)=>'<div class="paper-field"><span>'+label+'</span><span class="paper-fill">'+esc(value)+'</span></div>';
+  const identity=(label,value,highlight=false)=>'<div class="paper-field"><span>'+label+'</span><span class="paper-fill">'+
+    (highlight&&value!=null?'<mark class="paper-marked">'+esc(value)+'</mark>':esc(value))+'</span></div>';
   const payments=paymentOptions.map(([key,label])=>'<span><span class="paper-checkbox" aria-hidden="true">'+
     (sheet?.payment_method===key?'✓':'')+'</span> '+esc(key==='fun'?'Not Paying':label)+
     (key==='other'?': <span class="paper-fill paper-other">'+esc(sheet?.payment_other)+'</span>':'')+'</span>').join('');
@@ -444,7 +449,7 @@ function printableSheet(){
   const guess=saved?state.guess:null;
   const tiebreak=state.games.some(game=>game.championship)?'<section class="paper-section paper-tiebreak"><h2>Tie Breaker</h2>'+
     '<p>Predict the final score of the national championship.</p><div class="paper-identification">'+
-    identity('Winner:',guess?.winning)+identity('Loser:',guess?.losing)+'</div></section>':'';
+    identity('Winner:',guess?.winning,true)+identity('Loser:',guess?.losing,true)+'</div></section>':'';
   return '<div class="paper-toolbar noprint"><a href="/sheets">Back to My Pick Sheets</a>'+
     '<button type="button" data-action="print-paper">Print / Save as PDF</button></div>'+
     '<article class="paper-sheet" aria-label="'+(saved?'Saved pick sheet':'Blank pick sheet')+'">'+

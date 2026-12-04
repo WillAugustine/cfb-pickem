@@ -258,7 +258,11 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
 .paper-team p { font-style:italic; font-size:10pt; margin-top:.02in }
 .paper-away { color:#8e261a }
 .paper-home { color:#205e3c }
-.paper-marked { text-decoration:underline; font-weight:bold }
+.paper-marked {
+  color:#17140a; font-weight:bold; background:linear-gradient(transparent 14%, #ffeb70 14% 91%, transparent 91%);
+  padding-inline:.1em; -webkit-box-decoration-break:clone; box-decoration-break:clone;
+  print-color-adjust:exact; -webkit-print-color-adjust:exact;
+}
 .paper-total { align-self:center; font-size:10pt }
 .paper-total > div { display:flex; justify-content:space-around; gap:.04in; margin-top:.045in; font-weight:bold }
 .paper-sheet .bracket-scroll { text-align:left; padding-bottom:0 }
