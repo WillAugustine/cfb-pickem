@@ -113,8 +113,9 @@ function schedule(interactive, sheetView=false) {
     games.map(game => matchup(game, interactive, sheetView||interactive, sheetView)).join('')+'</section>').join('');
 }
 
-function board() {
-  const rows = state.ranks.map(entry => {
+function board(preview=false) {
+  const entries=preview?state.ranks.slice(0,5):state.ranks;
+  const rows = entries.map(entry => {
     const eligibility=entry.eligible?'Pot rank #'+entry.potRank:entry.forFun?'Just for fun · Ineligible':'Unpaid · Ineligible';
     return '<tr class="'+(entry.eligible?'':'standing-ineligible')+'"><td>'+entry.rank+'</td><td>'+esc(entry.name)+
       '<small class="standing-status">'+esc(entry.owner)+' · '+eligibility+'</small></td><td class="digits">'+entry.points+
@@ -122,12 +123,13 @@ function board() {
   }).join('');
   const content = rows
     ? '<table><thead><tr><th scope="col">Rank</th><th scope="col">Sheet</th><th scope="col">Pts</th>'+
-      '<th scope="col">Possible points remaining</th></tr></thead><tbody>'+rows+'</tbody></table>'+
-      '<small>Remaining points count saved picks that can still earn points. Ties use the combined error on the championship score guess.</small>'
+      '<th scope="col">'+(preview?'Pts left':'Possible points remaining')+'</th></tr></thead><tbody>'+rows+'</tbody></table>'+
+      (preview?'':'<small>Remaining points count saved picks that can still earn points. Ties use the combined error on the championship score guess.</small>')
     : '<p class="gap">'+(state.user?'Sheets appear after their first saved pick.':'Sign in to see league standings.')+'</p>';
   return '<section class="panel scoreboard"><h2>Scoreboard</h2><p class="pot-summary">Pot <strong>$'+
     ((state.paidEntries||0)*entryFee).toLocaleString('en-US')+'</strong> · $'+entryFee+
-    ' per sheet · Winner takes all</p>'+content+'</section>';
+    ' per sheet · Winner takes all</p>'+content+
+    (preview&&state.user?'<a class="home-standings-link" href="/standings">Full standings</a>':'')+'</section>';
 }
 
 function auth() {
@@ -630,18 +632,31 @@ function upcomingPage() {
   return heading('Upcoming games')+select+(cards||panel('No games pending','Games appear here when the commissioner adds them.'));
 }
 
-function home() {
-  const upcoming = state.games.find(game=>game.kickoff>state.now && !game.winner);
-  const next = upcoming ? '<h2>'+esc(upcoming.bowl)+'</h2><p>'+esc(state.slots[upcoming.id].away.actual||'TBD')+
-    ' vs. '+esc(state.slots[upcoming.id].home.actual||'TBD')+
-    '</p><small>'+esc(eastern.format(upcoming.kickoff))+'</small>' : '<h2>Schedule pending</h2>';
-  return '<section class="masthead"><div><span class="eyebrow">College football pick’em</span><h1>Bowl Board</h1>'+
-    '<p>Your bowl picks and league standings.</p>'+(state.user?link('/sheets','Open my sheets'):link('/login','Sign in to play'))+
-    '</div><aside class="next-game"><span class="eyebrow">Next kickoff</span>'+next+'</aside></section>'+
-    '<div class="grid">'+panel('Bowl schedule',schedule(false))+'<aside>'+board()+
-    '<p class="rules">Team picks are worth 2 points. Total picks are worth 1 point. All sheets lock at the first kickoff.</p></aside></div>';
-}
 
+function home() {
+  const pending=state.games.filter(game=>!game.winner);
+  const upcoming=pending.find(game=>game.kickoff>state.now);
+  const matchupLabel=game=>['away','home'].map(side=>state.slots[game.id]?.[side]?.actual||game[side]||'TBD').join(' vs. ');
+  const details=game=>[game.location,game.watch_on?'Watch on '+game.watch_on:''].filter(Boolean).map(esc).join(' · ');
+  const kickoffTime=game=>'<time datetime="'+new Date(game.kickoff).toISOString()+'">'+esc(eastern.format(game.kickoff))+'</time>';
+  const kickoff=upcoming?'<h2>'+esc(upcoming.bowl)+'</h2><p>'+esc(matchupLabel(upcoming))+'</p>'+
+    kickoffTime(upcoming)+(details(upcoming)?'<small>'+details(upcoming)+'</small>':''):
+    '<h2>'+(!state.games.length?'Schedule pending':'No upcoming kickoffs')+'</h2>';
+  const deadline=state.sheetDeadline==null?'':'<p class="home-deadline">'+(sheetsLocked()?'Sheets locked':'Picks lock')+
+    ' · '+esc(eastern.format(state.sheetDeadline))+'</p>';
+  const cards=pending.slice(0,6).map(game=>'<article class="home-game">'+kickoffTime(game)+
+    '<h3>'+esc(game.bowl)+'</h3><p>'+esc(matchupLabel(game))+'</p>'+
+    (details(game)?'<small>'+details(game)+'</small>':'')+
+    (game.kickoff<=state.now?'<small class="tag">Awaiting final score</small>':'')+'</article>').join('');
+  return '<section class="home-hero"><div class="home-hero-copy"><span class="eyebrow">College football pick’em</span><h1>Bowl Board</h1>'+
+    '<div class="home-actions">'+(state.user?link('/sheets','My pick sheets'):link('/login','Sign in to play'))+
+    '<a href="/upcoming">Game schedule</a></div>'+deadline+'</div>'+
+    '<aside class="home-kickoff"><span class="eyebrow">Next kickoff</span>'+kickoff+'</aside></section>'+
+    '<div class="home-overview"><section class="panel home-schedule"><div class="row"><h2>Bowl schedule</h2>'+
+    '<a href="/upcoming">All games</a></div>'+
+    (cards?'<div class="home-game-list">'+cards+'</div>':'<p class="muted gap">No games are currently scheduled or awaiting a score.</p>')+
+    '</section><aside>'+board(true)+'</aside></div>';
+}
 function render() {
   const user = state.user;
   if(printRoute){
@@ -656,7 +671,10 @@ function render() {
   document.querySelectorAll('nav a').forEach(anchor=>{
     if (anchor.pathname===path) anchor.setAttribute('aria-current','page');
   });
-  if (path==='/') main.innerHTML=home();
+  if (path==='/'){
+    document.body.classList.add('home-page');
+    main.innerHTML=home();
+  }
   else if (!user && path!=='/upcoming') main.innerHTML=auth();
   else if (path==='/login') location.replace('/sheets');
   else if (path==='/admin'||path==='/admin/bracket'||path==='/admin/participants') main.innerHTML=admin();
