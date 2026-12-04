@@ -145,7 +145,11 @@ function admin() {
       'min="0" max="500" step="1" value="'+esc(game[side+'_score'])+'"')).join('');
     return '<div class="gap"><h3>'+esc(game.bowl)+'</h3>'+form('result',gameId(game)+scores,'Save final score')+'</div>';
   }).join('');
-  return title+sectionList+panel('Schedule a bowl',importPanel+addGame)+panel('Matchup details',edits||'Add a game to edit its details.')+
+  return title+sectionList+panel('Schedule a bowl',importPanel+
+    '<div id="game-drafts">'+addGame+'</div><div class="tools gap"><button type="button" class="secondary" data-action="add-draft">Add another game</button>'+
+    '<button type="button" class="secondary" data-action="duplicate-draft">Duplicate last game</button>'+
+    '<button type="button" data-action="save-drafts">Save games</button></div>')+
+    panel('Matchup details',edits||'Add a game to edit its details.')+
     panel('Record results',results||'Results open at kickoff.');
 }
 
@@ -263,6 +267,7 @@ async function mutate(op,body) {
 document.addEventListener('submit',event=>{
   event.preventDefault();
   const form=event.target;
+  if(form.dataset.op==='game'){saveDrafts();return}
   const data=Object.fromEntries(new FormData(form));
   const op=form.dataset.op;
   if(op==='game'){
@@ -293,11 +298,53 @@ document.addEventListener('click',event=>{
   if(button.dataset.action==='logout') mutate('logout',{});
   if(button.dataset.action==='search-games') searchGames();
   if(button.dataset.importIndex!==undefined) populateGame(Number(button.dataset.importIndex));
+  if(button.dataset.action==='add-draft') addDraft(false);
+  if(button.dataset.action==='duplicate-draft') addDraft(true);
+  if(button.dataset.action==='save-drafts') saveDrafts();
+  if(button.dataset.action==='remove-draft')button.closest('form').remove();
   if(['print','print-blank'].includes(button.dataset.action)){
     document.body.classList.toggle('print-blank',button.dataset.action==='print-blank');
     window.print();
   }
 });
+function addDraft(copy){
+  const container=document.querySelector('#game-drafts');
+  const source=container.lastElementChild;
+  const clone=source.cloneNode(true);
+  if(!copy)clone.reset();
+  const remove=document.createElement('button');
+  remove.type='button';
+  remove.className='secondary';
+  remove.textContent='Remove draft';
+  remove.dataset.action='remove-draft';
+  clone.append(remove);
+  container.append(clone);
+  clone.scrollIntoView({behavior:'smooth'});
+}
+async function saveDrafts(){
+  if(busy)return;
+  const forms=[...document.querySelectorAll('#game-drafts form')];
+  if(!forms.every(form=>form.reportValidity()))return;
+  busy=true;
+  let completed=0;
+  try{
+    for(const form of forms){
+      const data=Object.fromEntries(new FormData(form));
+      data.kickoff=new Date(data.kickoff).getTime();
+      data.championship=data.championship==='on';
+      for(const name of ['total','spread'])data[name]=data[name]===''?null:Number(data[name]);
+      const response=await fetch('/api/game',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+      const result=await response.json();
+      if(!response.ok)throw Error('Game '+(completed+1)+': '+(result.error||'Could not save.'));
+      completed++;
+    }
+    await refresh();
+    status.textContent=completed+' game'+(completed===1?'':'s')+' saved.';
+  }catch(error){
+    for(let i=0;i<completed;i++)forms[i].remove();
+    status.textContent=(completed?completed+' saved. ':'')+error.message;
+  }finally{busy=false}
+}
 let importGames=[];
 async function searchGames(){
   const day=document.querySelector('#import-date').value;

@@ -83,6 +83,7 @@ th:last-child, td:last-child { text-align: right }
 .import-panel { display: grid; gap: .75rem; padding: 1rem; background: #edf3ec; border-radius: 4px }
 .import-panel > button { justify-self: start }
 .import-row { display: flex; gap: 1rem; align-items: center; justify-content: space-between; padding: .5rem 0; border-top: 1px solid var(--rule) }
+#game-drafts form + form { border-top: 2px solid var(--rule); padding-top: 1.5rem; margin-top: 1.5rem }
 .upcoming-sheet { max-width: 24rem; margin-bottom: 1.2rem }
 .upcoming-card h3 { margin: .6rem 0 }
 .upcoming-card .wish { margin-top: .8rem; padding: .75rem; border-left: 3px solid #b79252; background: #f4f5ee }

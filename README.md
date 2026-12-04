@@ -19,6 +19,8 @@ Upcoming games lists scheduled games in kickoff order. After kickoff, a game app
 
 The commissioner can search the Realtime Sports API college-football schedule for one Eastern calendar date and copy a result into the game form for review. To enable search, set `SPORTS_API_KEY` in the local process environment or hosting secret configuration. The key stays on the server. For PowerShell, set `$env:SPORTS_API_KEY` in the terminal that launches `npm start`. The search fills the bowl name, teams, kickoff and venue when supplied by the provider. Enter the section, lines, team notes and viewing channel yourself before saving. Manual game entry works without an API key.
 
+Use Add another game or Duplicate last game to prepare several matchups, then Save games. Each accepted game is stored as it is saved. If a later draft fails validation, already saved drafts are removed from the editor and the remaining drafts stay available for correction.
+
 Existing group sheets and saved picks carry over as separate entries in the single league. Each migrated sheet keeps its former group name.
 
 Local records are in `data/pickem.sqlite`. The local server listens on loopback by default. Game entry and results are manual. No sports feed or paid subscription is required.
