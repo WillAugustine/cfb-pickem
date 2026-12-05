@@ -279,12 +279,14 @@ function tiebreaker(sheet) {
   const guess = state.guess;
   const print='<p class="printonly saved-score">Winner: '+esc(guess?.winning??'_____')+
     ' &nbsp; Loser: '+esc(guess?.losing??'_____')+'</p><p class="printonly blank-score">Winner: _____ &nbsp; Loser: _____</p>';
-  const fields=field('Winning score','winning','number','min="0" max="500" value="'+esc(guess?.winning)+'"')+
-    field('Losing score','losing','number','min="0" max="500" value="'+esc(guess?.losing)+'"');
+  const fields=field('Winning team’s points','winning','number','min="0" max="500" value="'+esc(guess?.winning)+'"')+
+    field('Losing team’s points','losing','number','min="0" max="500" value="'+esc(guess?.losing)+'"');
   const control=sheet && !sheetsLocked() && !final.winner
     ? form('tiebreaker',fields,'Save score guess')
     : '<p>'+(guess?'Your guess: '+guess.winning+'–'+guess.losing:'No score guess saved.')+'</p>';
-  return panel('Championship tiebreaker','<p>Guess the final score. Closest combined error wins a points tie.</p>'+
+  return panel('Championship tiebreaker','<p>Predict the final score of the College Football Playoff National Championship. '+
+    'Enter how many points you think each team will score. For a 31–24 prediction, enter 31 for the winning team and 24 for the losing team.</p>'+
+    '<p>If sheets finish tied on points, the smallest combined difference from the two actual scores ranks highest.</p>'+
     '<div class="noprint">'+control+'</div>'+print);
 }
 
@@ -327,7 +329,8 @@ function paymentFields(sheet={}){
     '<strong>'+esc(payment.venmo||'Venmo')+'</strong>'+
     (payment.last4?'<span>Phone verification · last four digits: '+esc(payment.last4)+'</span>':'')+'</div>'+
     '<div class="payment-note" data-payment-for="check cash" hidden><strong>Mail payment to</strong>'+
-    (payment.address?'<address>'+esc(payment.address)+'</address>':'<p>Ask the commissioner for the mailing address.</p>')+
+    (payment.address?'<address>'+esc(payment.address)+'</address>':
+      '<p>Email <a href="mailto:will.augustine@outlook.com">will.augustine@outlook.com</a> for the mailing address.</p>')+
     '<label>Estimated mail date <small>Optional</small><input type="date" name="estimatedMailDate" value="'+
     esc(sheet.estimated_mail_date)+'"></label></div>'+
     '<label data-payment-for="other" hidden>Other payment method<input name="paymentOther" maxlength="80" value="'+
@@ -568,7 +571,7 @@ function paperDocument({sheet=null,picks=[],totals=[],guess=null}){
     games.map(game=>paperMatchup(game,saved,teamPicks,totalPicks)).join('')+'</section>').join('');
   const tiebreak=state.games.some(game=>game.championship)?'<section class="paper-section paper-tiebreak"><h2>Tie Breaker</h2>'+
     '<p>This only applies when sheets finish with equal points.</p><div class="paper-tiebreak-fields">'+
-    '<strong>What will be the final score of the national championship?</strong>'+
+    '<strong>What will be the final score of the College Football Playoff National Championship?</strong>'+
     identity('Winner:',guess?.winning,true)+identity('Loser:',guess?.losing,true)+'</div></section>':'';
   return '<article class="paper-sheet" aria-label="'+(saved?'Saved pick sheet':'Blank pick sheet')+'">'+
     '<div class="paper-identification">'+identity('Sheet name:',sheet?.name)+identity('Sheet owner:',sheet?state.user.name:'')+
