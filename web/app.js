@@ -370,7 +370,8 @@ function sheetsPage(){
   }).join('');
   const create=form('sheet',field('Sheet name','name','text',
     'maxlength="40" value="'+esc(nextSheetName(user.name,sheets))+'"')+
-    '<p class="muted">$'+entryFee+' per sheet to enter the pot. Winner takes all. You can make picks while you decide how to pay.</p>','Create sheet');
+    '<p class="muted">$'+entryFee+' per sheet to enter the pot. Winner takes all. You can make picks while you decide how to pay.</p>'+
+    paymentFields(),'Create sheet');
   const payment=sheet?form('sheet-payment','<p class="muted">$'+entryFee+' per sheet. Only confirmed paid entries are eligible for the winner-takes-all pot.</p>'+
     paymentFields(sheet),'Save payment method'):'';
   const dialog=(id,title,content)=>'<dialog class="sheet-dialog" id="'+id+'" aria-labelledby="'+id+'-title">'+
@@ -685,7 +686,7 @@ function render() {
     const bracketScroll=main.querySelector('.bracket-scroll')?.scrollLeft||0;
     const sheetScroll=main.querySelector('.sheet-card-list')?.scrollLeft||0;
     main.innerHTML=sheetsPage();
-    main.querySelectorAll('form[data-op="sheet-payment"]').forEach(syncPayment);
+    main.querySelectorAll('form[data-op="sheet"], form[data-op="sheet-payment"]').forEach(syncPayment);
     positionBracket();
     const bracket=main.querySelector('.bracket-scroll');
     if(bracket)bracket.scrollLeft=bracketScroll;
