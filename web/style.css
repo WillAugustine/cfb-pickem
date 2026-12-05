@@ -188,9 +188,20 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
 .sheet-total .choices { gap:.25rem; margin-top:.25rem }
 .sheet-total button { text-align:center; padding:.35rem .45rem }
 @media screen and (max-width:650px) {
-  .sheet-matchup-choices.has-total { grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) }
-  .sheet-total { grid-column:1/-1; justify-self:center; border-left:0; padding:0 }
-  .sheet-matchup .team button { padding:.45rem .3rem }
+  .sheet-matchup-header h4 span { display:block; margin-top:.2rem; font:400 .875rem/1.4 system-ui,sans-serif; color:var(--muted) }
+  .sheet-matchup-choices,.sheet-matchup-choices.has-total { grid-template-columns:minmax(0,1fr); gap:.4rem }
+  .sheet-versus { padding:0; text-align:center; font:600 .8rem/1.2 system-ui,sans-serif; color:var(--muted) }
+  .sheet-matchup .team button { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; column-gap:.5rem; min-height:44px; padding:.65rem .75rem; text-align:left }
+  .sheet-matchup .team button.chosen::before { content:none }
+  .sheet-matchup .team button.chosen .sheet-team-name::before { content:'✓ '; }
+  .sheet-team-name { grid-area:1 / 1; font-weight:700 }
+  .sheet-team-line { grid-area:1 / 2; font-size:.85rem }
+  .sheet-team-record { grid-column:1 / -1; margin-top:.16rem; font-size:.84rem; line-height:1.35; font-weight:400 }
+  .sheet-record-paren { display:none }
+  .sheet-matchup .team-fact { text-align:left; padding-inline:.75rem; font-size:.84rem }
+  .sheet-total { border-left:0; border-top:1px solid var(--rule); padding:.6rem 0 0; margin-top:.3rem }
+  .sheet-total button { min-height:44px }
+  .sheet-pick-section .matchup-section-heading { text-align:left }
 }
 .bracket-help { margin-bottom:1rem }
 .bracket-scroll { overflow-x:auto; padding-bottom:.65rem }

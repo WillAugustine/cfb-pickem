@@ -35,13 +35,18 @@ async function refresh() {
   render();
 }
 
-function sheetTeamLabel(game,side,name){
+function sheetTeamParts(game,side,name){
   const rank=String(game[side+'_rank']||'').trim().replace(/^#\s*/,'');
   const conference=game[side+'_conference'];
   const conferenceRecord=game[side+'_conference_record'];
   const conferenceDetails=[conferenceRecord,conference].filter(Boolean).join(conferenceRecord?' in ':'');
   const records=[game[side+'_record'],conferenceDetails].filter(Boolean).join(', ');
-  return (rank?'#'+rank+' ':'')+name+(records?' ('+records+')':'');
+  return {title:(rank?'#'+rank+' ':'')+name,records};
+}
+
+function sheetTeamLabel(game,side,name){
+  const {title,records}=sheetTeamParts(game,side,name);
+  return title+(records?' ('+records+')':'');
 }
 
 function favoriteSpread(spread,className){
@@ -78,10 +83,19 @@ function matchup(game, interactive, showPicks=interactive, sheetView=false) {
       const line = spread==='' ? (odds==null?'':' · '+(odds>0?'+':'')+odds) :
         sheetView?favoriteSpread(spread,'sheet-favorite'):' '+(spread>0?'+':'')+spread;
       const disabled = !interactive || locked || !slot.viable.includes(name);
+      const seed=game[side+'_seed']&&name===slot.actual?'#'+esc(game[side+'_seed'])+' ':'';
+      const score=game[side+'_score']!==null&&name===slot.actual?' · '+game[side+'_score']:'';
+      let label=seed+esc(name)+line+score;
+      if(sheetView){
+        const {title,records}=sheetTeamParts(game,side,name);
+        label='<span class="sheet-team-name">'+seed+esc(title)+'</span>'+
+          (records?' <span class="sheet-team-record"><span class="sheet-record-paren">(</span>'+esc(records)+
+            '<span class="sheet-record-paren">)</span></span>':'')+
+          (line||score?'<span class="sheet-team-line">'+line+score+'</span>':'');
+      }
       return '<button class="'+(chosen?'chosen':'secondary')+'" aria-pressed="'+Boolean(chosen)+
         '" data-game="'+esc(game.id)+'" data-side="'+side+'" data-team="'+esc(name)+'" '+(disabled?'disabled':'')+'>'+
-        (game[side+'_seed']&&name===slot.actual?'#'+esc(game[side+'_seed'])+' ':'')+
-        esc(sheetView?sheetTeamLabel(game,side,name):name)+line+(game[side+'_score']!==null && name===slot.actual?' · '+game[side+'_score']:'')+'</button>';
+        label+'</button>';
     }).join('');
     const details=[game[side+'_rank']?'Rank '+game[side+'_rank']:'',game[side+'_record'],
       game[side+'_conference'],game[side+'_conference_record']?game[side+'_conference_record']+' in conference':''].filter(Boolean);
