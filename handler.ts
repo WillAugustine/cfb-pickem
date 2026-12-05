@@ -240,6 +240,20 @@ export default {async fetch(request:Request,env:Env){
     await query('UPDATE users SET admin=1 WHERE id=?',user.id).run();return json({ok:true})
   }
   const sheetOpen=`NOT EXISTS (SELECT 1 FROM (${kickoffs}) WHERE kickoff<=?)`;
+  if(path==='/api/sheet-delete'){
+    const id=clean(b.sheet);
+    const owned=await query('SELECT id FROM sheets WHERE id=? AND uid=?',id,user.id).first();
+    if(!owned)fail('Sheet not found.',404);
+    const cutoff=Date.now();
+    const eligible=`SELECT id FROM sheets WHERE id=? AND uid=? AND ${sheetOpen}`;
+    const results=await env.DB.batch([
+      ...['sheet_picks','total_picks','score_guesses'].map(table=>
+        query(`DELETE FROM ${table} WHERE sheet IN (${eligible})`,id,user.id,cutoff)),
+      query(`DELETE FROM sheets WHERE id IN (${eligible})`,id,user.id,cutoff)
+    ]);
+    if(!results[3].meta.changes)fail('This sheet is no longer available to delete.',409);
+    return json({ok:true});
+  }
   if(['/api/sheet','/api/pick','/api/tiebreaker'].includes(path)
     && await query(`SELECT 1 FROM (${kickoffs}) WHERE kickoff<=? LIMIT 1`,Date.now()).first())
     fail('All sheets locked at the first kickoff.',409);

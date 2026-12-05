@@ -362,11 +362,12 @@ function sheetsPage(){
     const remaining=missing(entry);
     const message=!count?'Schedule pending':remaining?remaining+' pick'+(remaining===1?'':'s')+' missing':'All picks complete';
     const stat=(label,value)=>'<span><strong>'+value+'</strong><small>'+label+'</small></span>';
-    return '<button type="button" class="sheet-select secondary" data-sheet-select="'+esc(entry.id)+'" aria-pressed="'+
+    return '<div class="sheet-card'+(locked?'':' sheet-card-deletable')+'"><button type="button" class="sheet-select secondary" data-sheet-select="'+esc(entry.id)+'" aria-pressed="'+
       (entry.id===sheet?.id)+'"><strong>'+esc(entry.name)+'</strong><span class="sheet-card-stats">'+
       stat('Points',entry.points)+stat('Remaining',entry.remaining)+stat('Rank',entry.rank==null?'—':'#'+entry.rank)+'</span>'+
       '<span class="'+(remaining?'pick-warning':'muted')+'">'+
-      message+'</span><small>'+esc(paymentLabel(entry.payment_method))+'</small></button>';
+      message+'</span><small>'+esc(paymentLabel(entry.payment_method))+'</small></button>'+
+      (locked?'':'<button type="button" class="sheet-delete" data-delete-sheet="'+esc(entry.id)+'" aria-label="Delete '+esc(entry.name)+'">×</button>')+'</div>';
   }).join('');
   const create=form('sheet',field('Sheet name','name','text',
     'maxlength="40" value="'+esc(nextSheetName(user.name,sheets))+'"')+
@@ -394,6 +395,11 @@ function sheetsPage(){
     '<section class="sheet-masthead noprint"><div><span class="eyebrow">'+(sheet?'Active sheet':'My pick sheets')+'</span><h1>'+title+'</h1>'+
     (sheet?'<p>'+savedCount(sheet)+' of '+count+' picks saved</p>':'')+'</div>'+print+'</section>'+
     paymentControl+(!locked?dialog('new-sheet-dialog','New sheet',create):'')+
+    (!locked&&sheets.length?dialog('delete-sheet-dialog','Delete sheet',
+      '<form data-op="sheet-delete"><input type="hidden" name="sheet">'+
+      '<p>Permanently delete <strong data-delete-sheet-name></strong> and its saved picks? This sheet will be removed from contention for the pot.</p>'+
+      '<div class="tools"><button type="button" class="secondary" data-action="close-sheet-dialog" autofocus>Cancel</button>'+
+      '<button type="submit" class="sheet-delete-confirm">Delete sheet</button></div></form>'):'')+
     (sheet?dialog('sheet-payment-dialog','Payment for '+esc(sheet.name),payment):'')+
     '<div class="saved-sheet-details printonly"><h1>'+title+'</h1><p>Sheet owner: '+esc(user.name)+'</p></div>'+
     '<div class="blank-sheet-details printonly"><h1>Blank pick sheet</h1><p>Sheet name: ____________________ &nbsp; Sheet owner: ____________________</p></div>'+
@@ -706,10 +712,11 @@ async function mutate(op,body) {
     const data=await response.json();
     if (!response.ok) throw Error(data.error||'Request failed.');
     if (data.sheet) localStorage.setItem('activeSheet',data.sheet);
+    if (op==='sheet-delete'&&localStorage.getItem('activeSheet')===body.sheet) localStorage.removeItem('activeSheet');
     if (op==='logout') {location.assign('/');return}
     if (['login','register'].includes(op)&&path==='/login') {location.replace('/sheets');return}
     await refresh();
-    status.textContent=op==='pick'?'Pick saved.':'Saved.';
+    status.textContent=op==='pick'?'Pick saved.':op==='sheet-delete'?'Sheet deleted.':'Saved.';
     setTimeout(()=>{if(status.textContent.endsWith('aved.'))status.textContent=''},2500);
   } catch (error) {
     status.textContent=error.message;
@@ -770,6 +777,16 @@ document.addEventListener('click',event=>{
     refresh().catch(error=>status.textContent=error.message);
   }
   if(button.dataset.action==='open-new-sheet')main.querySelector('#new-sheet-dialog')?.showModal();
+  if(button.dataset.deleteSheet&&!busy){
+    const entry=state.sheets.find(sheet=>sheet.id===button.dataset.deleteSheet);
+    const dialog=main.querySelector('#delete-sheet-dialog');
+    if(entry&&dialog){
+      dialog.querySelector('[name="sheet"]').value=entry.id;
+      dialog.querySelector('[data-delete-sheet-name]').textContent=entry.name;
+      dialog.querySelector('[data-dialog-status]').textContent='';
+      dialog.showModal();
+    }
+  }
   if(button.dataset.action==='open-sheet-payment')main.querySelector('#sheet-payment-dialog')?.showModal();
   if(button.dataset.action==='close-sheet-dialog')button.closest('dialog').close();
   if(button.dataset.infoGame)showTeamInfo(button.dataset.infoGame,button.dataset.infoSide);
