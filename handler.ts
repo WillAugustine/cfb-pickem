@@ -1,6 +1,6 @@
 declare const assets: Record<string,string>;
 type Statement={bind(...values:unknown[]):Statement,first():Promise<any>,all():Promise<{results:any[]}>,run():Promise<{meta:{changes:number}}>};
-type Env={DB:{prepare(sql:string):Statement,batch(queries:Statement[]):Promise<{meta:{changes:number}}[]>},LOCAL_BRACKET_TEST?:boolean,ADMIN_SETUP_KEY?:string,SPORTS_API_KEY?:string,CFBD_API_KEY?:string,PAYMENT_MAIL_ADDRESS?:string,PAYMENT_VENMO_LAST4?:string};
+type Env={DB:{prepare(sql:string):Statement,batch(queries:Statement[]):Promise<{meta:{changes:number}}[]>},ENABLE_TEST_BRACKET?:boolean,ADMIN_SETUP_KEY?:string,SPORTS_API_KEY?:string,CFBD_API_KEY?:string,PAYMENT_MAIL_ADDRESS?:string,PAYMENT_VENMO_LAST4?:string};
 const hex=(bytes:ArrayBuffer)=>Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
 const random=()=>crypto.randomUUID();
 const json=(data:unknown,status=200,extra={})=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store',...extra}});
@@ -58,7 +58,7 @@ export default {async fetch(request:Request,env:Env){
     if(path==='/api/cfbd/bracket'){
       const season=cfbdSeason(url.searchParams.get('year'));
       const sample=url.searchParams.get('sample')==='1';
-      const games=sample?historicalBracket(env.LOCAL_BRACKET_TEST):cfbdBracket(await cfbdGet(key,'/playoffs/cfp?year='+season));
+      const games=sample?historicalBracket(env.ENABLE_TEST_BRACKET):cfbdBracket(await cfbdGet(key,'/playoffs/cfp?year='+season));
       const revision=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(games))));
       return json({games,revision,sample,canSave:!!orderBracket(games,now)});
     }
@@ -372,7 +372,7 @@ export default {async fetch(request:Request,env:Env){
   }
   if(path==='/api/cfbd/bracket'){
     const season=cfbdSeason(b.year);
-    if(b.sample===true&&!env.LOCAL_BRACKET_TEST)fail('Test brackets can only be added locally.',403);
+    if(b.sample===true&&!env.ENABLE_TEST_BRACKET)fail('Test bracket imports are disabled.',403);
     const games=b.sample===true?historicalBracket(true):cfbdBracket(await cfbdGet(env.CFBD_API_KEY,'/playoffs/cfp?year='+season));
     const revision=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(games))));
     if(revision!==b.revision)fail('The bracket changed. Preview the latest version before saving.',409);
