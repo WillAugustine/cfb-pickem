@@ -329,7 +329,8 @@ function paymentFields(sheet={}){
     '<strong>'+esc(payment.venmo||'Venmo')+'</strong>'+
     (payment.last4?'<span>Phone verification · last four digits: '+esc(payment.last4)+'</span>':'')+'</div>'+
     '<div class="payment-note" data-payment-for="check cash" hidden><strong>Mail payment to</strong>'+
-    (payment.address?'<address>'+esc(payment.address)+'</address>':'<p>Ask the commissioner for the mailing address.</p>')+
+    (payment.address?'<address>'+esc(payment.address)+'</address>':
+      '<p>Email <a href="mailto:will.augustine@outlook.com">will.augustine@outlook.com</a> for the mailing address.</p>')+
     '<label>Estimated mail date <small>Optional</small><input type="date" name="estimatedMailDate" value="'+
     esc(sheet.estimated_mail_date)+'"></label></div>'+
     '<label data-payment-for="other" hidden>Other payment method<input name="paymentOther" maxlength="80" value="'+
