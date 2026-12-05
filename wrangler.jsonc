@@ -1,0 +1,19 @@
+{
+  "name": "bowl-board",
+  "main": "dist/server/index.js",
+  "compatibility_date": "2026-12-05",
+  "workers_dev": false,
+  "preview_urls": false,
+  "build": {
+    "command": "npm run build"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "bowl-board",
+      "database_id": "47efbad8-7d1e-4e3f-8050-2c18002451ab",
+      "migrations_dir": "drizzle"
+    }
+  ],
+  "keep_vars": true
+}

@@ -39,24 +39,30 @@ Local records are in `data/pickem.sqlite`. The local server listens on loopback 
 
 ### Cloudflare Workers and D1
 
+The checked-in `wrangler.jsonc` targets the existing production Worker and D1 database. The Cloudflare dashboard manages the custom domain and runtime secrets.
+
+To enable automatic deployment, connect `WillAugustine/cfb-pickem` under the existing Worker's **Settings → Build**. Use `main` as the production branch and the repository root as the root directory. Disable preview builds. Set the build command to `npm run build` and the deploy command to `npx --yes wrangler@4.171.0 deploy`. Apply any new D1 migrations separately before merging code that depends on them.
+
+#### Bootstrap a separate installation
+
 Use Node 24 in the repository. Sign in to Cloudflare with Wrangler and create a fresh D1 database:
 
 ```powershell
 npx wrangler@4.171.0 login
 npx wrangler@4.171.0 d1 create bowl-board
-Copy-Item wrangler.example.jsonc wrangler.jsonc
+Copy-Item wrangler.example.jsonc wrangler.local.jsonc
 ```
 
-Replace `REPLACE_WITH_D1_DATABASE_ID` in the local `wrangler.jsonc` with the ID Wrangler returns. For an existing database, use its ID instead of creating another. Keep the binding named `DB`. Apply the checked-in migrations and deploy the Worker:
+Replace `REPLACE_WITH_D1_DATABASE_ID` in the local `wrangler.local.jsonc` with the ID Wrangler returns. For an existing database, use its ID instead of creating another. Set the Worker and database names to your own and keep the binding named `DB`. Apply the checked-in migrations and deploy the Worker:
 
 ```powershell
-npx wrangler@4.171.0 d1 migrations apply DB --remote
-npx wrangler@4.171.0 deploy
+npx wrangler@4.171.0 d1 migrations apply DB --remote --config wrangler.local.jsonc
+npx wrangler@4.171.0 deploy --config wrangler.local.jsonc
 ```
 
-The build runs automatically. The starter configuration disables the public `workers.dev` and preview URLs. Before attaching the domain, enter `ADMIN_SETUP_KEY` with `npx wrangler@4.171.0 secret put ADMIN_SETUP_KEY` and paste a randomly generated value of at least 24 characters at the prompt. Use the same command with `CFBD_API_KEY` to enable the commissioner’s schedule and score imports. `SPORTS_API_KEY`, `PAYMENT_MAIL_ADDRESS`, and `PAYMENT_VENMO_LAST4` are optional.
+The build runs automatically. The starter configuration disables the public `workers.dev` and preview URLs. Before attaching the domain, enter `ADMIN_SETUP_KEY` with `npx wrangler@4.171.0 secret put ADMIN_SETUP_KEY --config wrangler.local.jsonc` and paste a randomly generated value of at least 24 characters at the prompt. Use the same command with `CFBD_API_KEY` to enable the commissioner’s schedule and score imports. `SPORTS_API_KEY`, `PAYMENT_MAIL_ADDRESS`, and `PAYMENT_VENMO_LAST4` are optional.
 
-When ready to launch, add the custom domain under the Worker’s **Settings → Domains & Routes**. The domain must be in an active Cloudflare zone on the same account. Register your account on the hosted site, claim commissioner access at `/admin`, and remove the bootstrap secret with `npx wrangler@4.171.0 secret delete ADMIN_SETUP_KEY`. Verify signup, pick creation, and standings before sharing the link. The hosted database starts empty and has its own commissioner account.
+When ready to launch, add the custom domain under the Worker’s **Settings → Domains & Routes**. The domain must be in an active Cloudflare zone on the same account. Register your account on the hosted site, claim commissioner access at `/admin`, and remove the bootstrap secret with `npx wrangler@4.171.0 secret delete ADMIN_SETUP_KEY --config wrangler.local.jsonc`. Verify signup, pick creation, and standings before sharing the link. The hosted database starts empty and has its own commissioner account.
 
 ### Other hosts
 
