@@ -211,10 +211,11 @@ export default {async fetch(request:Request,env:Env){
   const b=JSON.parse(raw),name=clean(b.name,40);
   const cookie=(value:string,age:number)=>'session='+value+'; HttpOnly; SameSite=Lax; Path=/; Max-Age='+age+(url.protocol==='https:'?'; Secure':'');
   if(path==='/api/register'||path==='/api/login'){
-    if(!name || typeof b.password!=='string'||b.password.length>256)fail('Enter your username and password.');
+    if(!name || typeof b.password!=='string'||!b.password)fail('Enter your username and password.');
     let uid;
     if(path.endsWith('/register')){
-      if(name.length<2||b.password.length<12)fail('Use a username of 2–40 characters and a password of at least 12 characters.');
+      if(name.length<2)fail('Use a username of 2–40 characters.');
+      if(b.password!==b.confirmPassword)fail('Passwords must match.');
       const fullName=clean(b.fullName,120),email=clean(b.email,254);
       if(fullName.length<2)fail('Enter your full name.');
       if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))fail('Enter a valid email address.');
