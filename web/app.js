@@ -44,6 +44,23 @@ function sheetTeamLabel(game,side,name){
   return (rank?'#'+rank+' ':'')+name+(records?' ('+records+')':'');
 }
 
+function favoriteSpread(spread,className){
+  return spread<0?' <span class="'+className+'">'+esc(spread)+'</span>':'';
+}
+
+function pickInstructions(section,paper=false){
+  const choose=paper?'Circle':'Pick';
+  if(section==='Over/Under')return '<p>Make <strong>both</strong> picks for each game.</p><ol>'+
+    '<li>'+choose+' the team you think will win (2 points).</li>'+
+    '<li>Add both teams’ final scores together. '+choose+' Over if you expect the total to be higher than the number shown, or Under if you expect it to be lower (1 point). An exact match earns 0 for the total pick.</li></ol>';
+  if(section==='Spreads')return '<p>'+choose+' one team per game (2 points). The negative number marks the favorite and sets the winning margin it must beat. '+
+    'At <strong>−4.5</strong>, the favorite covers by winning by 5 or more. The other team covers if it wins or loses by 4 or fewer. '+
+    'If the favorite wins by exactly a whole-number spread, neither pick scores. For an even matchup, pick the outright winner.</p>';
+  if(section===playoffSection)return '<p>Pick the team you think will advance (2 points per correct winner).</p>';
+  return '<p>'+choose+' the team you think will win each game (2 points per correct winner). '+
+    'Any plus or minus odds shown are for reference. Every correct winner earns the same points.</p>';
+}
+
 function matchup(game, interactive, showPicks=interactive, sheetView=false) {
   const pick = showPicks ? state.picks.find(entry => entry.game === game.id) : null;
   const locked = sheetsLocked() || game.winner;
@@ -58,7 +75,8 @@ function matchup(game, interactive, showPicks=interactive, sheetView=false) {
     const teams = names.map(name=>{
       const chosen = pick?.team ? pick.team===name : pick?.side===side;
       const odds=game[side+'_moneyline'];
-      const line = spread==='' ? (odds==null?'':' · '+(odds>0?'+':'')+odds) : ' '+(spread>0?'+':'')+spread;
+      const line = spread==='' ? (odds==null?'':' · '+(odds>0?'+':'')+odds) :
+        sheetView?favoriteSpread(spread,'sheet-favorite'):' '+(spread>0?'+':'')+spread;
       const disabled = !interactive || locked || !slot.viable.includes(name);
       return '<button class="'+(chosen?'chosen':'secondary')+'" aria-pressed="'+Boolean(chosen)+
         '" data-game="'+esc(game.id)+'" data-side="'+side+'" data-team="'+esc(name)+'" '+(disabled?'disabled':'')+'>'+
@@ -105,11 +123,12 @@ function schedule(interactive, sheetView=false) {
     grouped.get(game.section).push(game);
   }
   return [...grouped].filter(([,games]) => games.length).map(([name,games]) =>
-    '<section class="matchup-section'+(sheetView?' sheet-pick-section':'')+'"><div class="matchup-section-heading"><h3>'+esc(name)+'</h3><p class="muted">'+(
+    '<section class="matchup-section'+(sheetView?' sheet-pick-section':'')+'"><div class="matchup-section-heading"><h3>'+esc(name)+'</h3>'+
+    (sheetView?pickInstructions(name):'<p class="muted">'+(
       name==='Over/Under'?'Pick the winner for 2 points and the total for 1 point.':
       name==='Spreads'?'Pick the team to cover for 2 points.':
       name==='College Football Playoffs'?'Pick the team that advances for 2 points per game.':
-      'Pick the outright winner for 2 points.')+'</p></div>'+
+      'Pick the outright winner for 2 points.')+'</p>')+'</div>'+
     games.map(game => matchup(game, interactive, sheetView||interactive, sheetView)).join('')+'</section>').join('');
 }
 
@@ -496,8 +515,8 @@ function playoffBracket(interactive,paper=null, sheetPicks=state.picks){
   const bracket='<div class="bracket-scroll" tabindex="0" aria-label="Playoff bracket, scroll to see later rounds"><div class="bracket-grid" data-columns="'+
     columnCount+'">'+(paper?'':headings+connectors)+cards+'</div></div>';
   if(paper)return '<section class="paper-section"><h2>College Football Playoff Bracket</h2>'+
-    '<p class="paper-instructions">Circle your first-round winners and write in the teams that advance. Each correct pick is worth 2 points.</p>'+bracket+'</section>';
-  return panel('College Football Playoff','<p class="bracket-help">Pick a winner to advance them. An amber outline marks a missing pick.</p>'+
+    '<p class="paper-instructions">Circle each first-round winner and write your winners on the lines for later rounds. Teams with a bye start in the second round. Each correct winner earns 2 points.</p>'+bracket+'</section>';
+  return panel('College Football Playoff','<p class="bracket-help">Pick one winner per matchup, starting in the first round. Each winner you pick moves into the next round, where you pick again. Teams with a bye start in the second round. Each correct winner earns 2 points. An amber outline marks a missing pick.</p>'+
     bracket);
 }
 
@@ -507,7 +526,7 @@ function paperMatchup(game,saved,teamPicks,totalPicks){
     const spread=game.home_spread;
     const signedSpread=side==='home'?spread:-spread;
     const line=spread!=null
-      ?(signedSpread<0?' <span class="paper-favorite">'+esc(signedSpread)+'</span>':'')
+      ?favoriteSpread(signedSpread,'paper-favorite')
       :(game[side+'_moneyline']==null?'':' '+esc(lineNumber(game[side+'_moneyline'])));
     const picked=saved&&teamPicks.get(game.id)===side;
     const label=esc(sheetTeamLabel(game,side,game[side]))+line;
@@ -559,15 +578,9 @@ function paperDocument({sheet=null,picks=[],totals=[],guess=null}){
     if(!groups.has(game.section))groups.set(game.section,[]);
     groups.get(game.section).push(game);
   }
-  const instructions={
-    'Money Line':'<p>Circle your pick to win each game. Each correct pick is worth 2 points.</p>',
-    'Over/Under':'<p>Make <strong>both</strong> picks for each game.</p><ol><li>Circle the team you think will win (2 points).</li>'+
-      '<li>Circle Under or Over for the combined score (1 point).</li></ol>',
-    'Spreads':'<p>Circle the team you think will cover. The favorite is marked with an underlined spread. Each correct pick is worth 2 points.</p>'
-  };
   const bowls=[...groups].filter(([,games])=>games.length).map(([section,games])=>
     '<section class="paper-section"><div class="paper-instructions"><h2>'+esc(section)+'</h2>'+
-    (instructions[section]||instructions['Money Line'])+'</div>'+
+    pickInstructions(section,!saved)+'</div>'+
     games.map(game=>paperMatchup(game,saved,teamPicks,totalPicks)).join('')+'</section>').join('');
   const tiebreak=state.games.some(game=>game.championship)?'<section class="paper-section paper-tiebreak"><h2>Tie Breaker</h2>'+
     '<p>This only applies when sheets finish with equal points.</p><div class="paper-tiebreak-fields">'+
