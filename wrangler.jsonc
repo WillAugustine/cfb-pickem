@@ -15,5 +15,8 @@
       "migrations_dir": "drizzle"
     }
   ],
+  "vars": {
+    "ENABLE_TEST_BRACKET": true
+  },
   "keep_vars": true
 }
