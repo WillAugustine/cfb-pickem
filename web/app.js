@@ -134,13 +134,14 @@ function board(preview=false) {
 
 function auth() {
   const title = registering ? 'Create account' : 'Sign in';
-  const password = registering ? 'minlength="12" autocomplete="new-password"' : 'autocomplete="current-password"';
+  const password = registering ? 'autocomplete="new-password"' : 'autocomplete="current-password"';
+  const confirmPassword = registering ? field('Confirm password','confirmPassword','password',password) : '';
   const contact=registering?field('Full name','fullName','text','autocomplete="name" maxlength="120"')+
     field('Email address','email','email','autocomplete="email" maxlength="254"')+
     '<p class="muted">Only the commissioner can see your full name and email. They’re used to add you to the mailing list for pool updates. Your email isn’t used for account recovery.</p>':'';
   return heading(title)+'<div class="panel auth">'+form(registering?'register':'login',
     field('Username','name','text','autocomplete="username" maxlength="40"')+
-    field('Password','password','password',password)+contact,title)+'<button class="quiet gap" data-action="auth">'+
+    field('Password','password','password',password)+confirmPassword+contact,title)+'<button class="quiet gap" data-action="auth">'+
     (registering?'Already registered? Sign in':'New player? Create an account')+'</button></div>';
 }
 

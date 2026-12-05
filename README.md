@@ -8,7 +8,7 @@ After the CFP final, sheets tied on points are ranked by the sum of the absolute
 
 Install Node.js 24 LTS, open a terminal in the repository and run `npm start`. Visit http://localhost:3000. There are no npm dependencies. You can also run `node local.mjs` directly. Use `npm run build` to generate the deployment bundle.
 
-1. Sign up with a username and a password of at least 12 characters.
+1. Sign up with a username and enter your password twice to confirm it.
 2. Open My sheets and create a named entry. All signed-in players use the same league.
 3. To become the local commissioner, run `npm run admin -- "Your username"` in the repository after registering. Open Commissioner in the footer to add bowl matchups and kickoff times.
 4. On the Commissioner page, assign each game to a section and add a fun fact for each team. Over/Under requires a total line. Spreads require a signed home-team line. For the CFP, create earlier games first, then link each advancing team to its feeder game. Mark the championship to enable the score tiebreaker.
