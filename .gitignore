@@ -1,5 +1,8 @@
 dist/
 data/
 .env
+.dev.vars*
+.wrangler/
+wrangler.jsonc
 node_modules/
 

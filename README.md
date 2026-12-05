@@ -37,6 +37,29 @@ Local records are in `data/pickem.sqlite`. The local server listens on loopback 
 
 ## Hosting
 
+### Cloudflare Workers and D1
+
+Use Node 24 in the repository. Sign in to Cloudflare with Wrangler and create a fresh D1 database:
+
+```powershell
+npx wrangler@4.171.0 login
+npx wrangler@4.171.0 d1 create bowl-board
+Copy-Item wrangler.example.jsonc wrangler.jsonc
+```
+
+Replace `REPLACE_WITH_D1_DATABASE_ID` in the local `wrangler.jsonc` with the ID Wrangler returns. For an existing database, use its ID instead of creating another. Keep the binding named `DB`. Apply the checked-in migrations and deploy the Worker:
+
+```powershell
+npx wrangler@4.171.0 d1 migrations apply DB --remote
+npx wrangler@4.171.0 deploy
+```
+
+The build runs automatically. The starter configuration disables the public `workers.dev` and preview URLs. Before attaching the domain, enter `ADMIN_SETUP_KEY` with `npx wrangler@4.171.0 secret put ADMIN_SETUP_KEY` and paste a randomly generated value of at least 24 characters at the prompt. Use the same command with `CFBD_API_KEY` to enable the commissioner’s schedule and score imports. `SPORTS_API_KEY`, `PAYMENT_MAIL_ADDRESS`, and `PAYMENT_VENMO_LAST4` are optional.
+
+When ready to launch, add the custom domain under the Worker’s **Settings → Domains & Routes**. The domain must be in an active Cloudflare zone on the same account. Register your account on the hosted site, claim commissioner access at `/admin`, and remove the bootstrap secret with `npx wrangler@4.171.0 secret delete ADMIN_SETUP_KEY`. Verify signup, pick creation, and standings before sharing the link. The hosted database starts empty and has its own commissioner account.
+
+### Other hosts
+
 The same TypeScript request handler runs against local SQLite or a D1 binding named `DB`. The build writes a self-contained Worker at `dist/server/index.js`. For Sites, publish the built Worker with the tracked hosting manifest and Drizzle migration. The hosted database has its own accounts and groups. Provision a random secret of at least 24 characters named `ADMIN_SETUP_KEY` in the hosting environment, register your account, and enter that key at `/admin`. Remove the secret after claiming access. There is no shared default admin password.
 
 For a Node host, run one persistent instance using Node 24, mount a durable directory at `data/`, set `HOST=0.0.0.0` and configure the platform's `PORT`. Start with `node local.mjs`. Terminate HTTPS at the host's reverse proxy, setting PUBLIC_ORIGIN to the public HTTPS origin (for example, https://cfb-bowl-pickem.com). Use the local admin command from the hosting console. Back up SQLite with its online backup facilities. For cfb-bowl-pickem.com, add the domain in the host's custom domain settings, enter its assigned DNS records at your registrar, and enable HTTPS before inviting players.
