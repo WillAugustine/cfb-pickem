@@ -31,7 +31,7 @@ Set `CFBD_API_KEY` alongside `SPORTS_API_KEY` in the server environment to enric
 
 On the Games tab, **Find CFBD bowl games** loads a postseason season by year. Select a matchup to fill the first draft with available schedule, record, and CFP ranking fields. If lines are available, select a provider and apply its lines to the draft. **Find CFBD final** fills an existing result form for review. This lookup requires a unique completed match for both schools near the saved kickoff.
 
-On the Bracket tab, **Preview CFBD bracket** shows the matchups and winner feeds. Add a complete future bracket to the schedule after reviewing it. The built-in 2025 example previews the historical bracket without a provider key.
+On the Bracket tab, **Preview CFBD bracket** shows the matchups and winner feeds. Add a complete future bracket to the schedule after reviewing it. The built-in 2025 example previews the historical bracket without a provider key. On the local server, **Add test bracket** imports it with each kickoff shifted one year, provided the playoff bracket is empty and those dates are still in the future. Use a fresh local database to test without existing games setting an earlier pick deadline.
 
 Local records are in `data/pickem.sqlite`. The local server listens on loopback by default. Game entry and results are manual. No sports feed or paid subscription is required.
 

@@ -42,25 +42,25 @@ function cfbdBracket(data:any){
   }));
 }
 
-// Historical fixture based on the official 2025-26 CFP bracket. Preview only.
-function historicalBracket(){
-  const fixed=(school:string,seed:number)=>({school,seed,source:null});
-  const winner=(source:string)=>({school:'',seed:null,source});
-  const game=(id:string,round:string,bowl:string,slots:unknown[])=>({
-    id,round,bowl,slots,kickoff:null,championship:id==='final',location:''
+// Historical fixture based on the official 2025-26 CFP bracket. Kickoffs can be shifted one year for local testing.
+function historicalBracket(forTesting=false){
+  const fixed=(school:string,seed:number)=>({school,seed,source:null,rank:null,conference:''});
+  const winner=(source:string)=>({school:'',seed:null,source,rank:null,conference:''});
+  const game=(id:string,round:string,bowl:string,slots:ReturnType<typeof fixed|typeof winner>[],kickoff:string)=>({
+    id,round,bowl:forTesting?'[Test] '+bowl:bowl,slots,kickoff:forTesting?Date.parse(kickoff):null,championship:id==='final',location:''
   });
   return [
-    game('r1','First round','First round', [fixed('Alabama',9),fixed('Oklahoma',8)]),
-    game('r2','First round','First round', [fixed('Miami',10),fixed('Texas A&M',7)]),
-    game('r3','First round','First round', [fixed('Tulane',11),fixed('Ole Miss',6)]),
-    game('r4','First round','First round', [fixed('James Madison',12),fixed('Oregon',5)]),
-    game('q1','Quarterfinals','Rose Bowl',[winner('r1'),fixed('Indiana',1)]),
-    game('q2','Quarterfinals','Cotton Bowl',[winner('r2'),fixed('Ohio State',2)]),
-    game('q3','Quarterfinals','Sugar Bowl',[winner('r3'),fixed('Georgia',3)]),
-    game('q4','Quarterfinals','Orange Bowl',[winner('r4'),fixed('Texas Tech',4)]),
-    game('s1','Semifinals','Peach Bowl',[winner('q1'),winner('q4')]),
-    game('s2','Semifinals','Fiesta Bowl',[winner('q2'),winner('q3')]),
-    game('final','Championship','National Championship',[winner('s1'),winner('s2')])
+    game('r1','First round','First round', [fixed('Alabama',9),fixed('Oklahoma',8)], '2026-12-19T20:00:00-05:00'),
+    game('r2','First round','First round', [fixed('Miami',10),fixed('Texas A&M',7)], '2026-12-20T12:00:00-05:00'),
+    game('r3','First round','First round', [fixed('Tulane',11),fixed('Ole Miss',6)], '2026-12-20T15:30:00-05:00'),
+    game('r4','First round','First round', [fixed('James Madison',12),fixed('Oregon',5)], '2026-12-20T19:30:00-05:00'),
+    game('q1','Quarterfinals','Rose Bowl',[winner('r1'),fixed('Indiana',1)], '2027-01-01T16:00:00-05:00'),
+    game('q2','Quarterfinals','Cotton Bowl',[winner('r2'),fixed('Ohio State',2)], '2026-12-31T19:30:00-05:00'),
+    game('q3','Quarterfinals','Sugar Bowl',[winner('r3'),fixed('Georgia',3)], '2027-01-01T20:00:00-05:00'),
+    game('q4','Quarterfinals','Orange Bowl',[winner('r4'),fixed('Texas Tech',4)], '2027-01-01T12:00:00-05:00'),
+    game('s1','Semifinals','Peach Bowl',[winner('q1'),winner('q4')], '2027-01-09T19:30:00-05:00'),
+    game('s2','Semifinals','Fiesta Bowl',[winner('q2'),winner('q3')], '2027-01-08T19:30:00-05:00'),
+    game('final','Championship','National Championship',[winner('s1'),winner('s2')], '2027-01-19T19:30:00-05:00')
   ];
 }
 

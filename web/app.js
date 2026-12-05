@@ -957,11 +957,11 @@ async function showCfbd(action){
       rounds.get(game.round).push('<li><strong>'+esc(game.bowl)+'</strong> · '+game.slots.map(slot=>esc(label(slot))).join(' vs ')+
         (game.kickoff?' · '+esc(eastern.format(game.kickoff)):'')+'</li>');
     }
-    cfpPreview=data.canSave?{year,revision:data.revision}:null;
-    output.innerHTML=(data.sample?'<p>2025 example · historical preview only</p>':'')+
+    cfpPreview=data.canSave?{year,revision:data.revision,sample:data.sample}:null;
+    output.innerHTML=(data.sample?'<p>2025–26 example · '+(cfpPreview?'kickoffs shifted one year for local testing':'historical preview only')+'</p>':'')+
       [...rounds].map(([round,games])=>'<h3 class="gap">'+esc(round)+'</h3><ul>'+games.join('')+'</ul>').join('')+
       (!rounds.size?'<p>No bracket was returned for that season.</p>':'')+
-      (cfpPreview?'<button type="button" data-action="save-cfp">Add bracket to schedule</button>':
+      (cfpPreview?'<button type="button" data-action="save-cfp">'+(data.sample?'Add test bracket':'Add bracket to schedule')+'</button>':
       rounds.size&&!data.sample?'<p>Preview only. Saving requires a complete bracket with future kickoffs.</p>':'');
   }catch(error){if(revision===importRevision)output.textContent=error.message}
 }
