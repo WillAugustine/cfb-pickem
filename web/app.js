@@ -264,7 +264,7 @@ function draftForm(game={}, bracket=false) {
   const lockNote=!bracket&&scoringLocked?
     '<p class="muted">The section, scoring lines, teams, and kickoff lock when a pick is saved or the game kicks off. Moneyline odds are informational.</p>':
     !bracket&&kickoffLocked?'<p class="muted">Kickoff time is fixed once sheets lock.</p>':'';
-  const odds=editing&&!bracket&&(category===sections[0]||!scoringLocked)?
+  const odds=editing&&!bracket?
     '<div class="import-panel"><button type="button" class="secondary" data-action="fetch-game-odds">Fetch latest CFBD odds</button>'+
     '<div data-odds-options></div><p data-odds-status role="status"></p></div>':'';
   return '<form data-op="'+(editing?'game-details':'game')+'" class="draft-form"'+(scoringLocked?' data-scoring-locked':'')+'>'+
@@ -1220,6 +1220,8 @@ async function fetchGameOdds(button){
   const form=button.closest('form');
   const output=form.querySelector('[data-odds-status]');
   const options=form.querySelector('[data-odds-options]');
+  const section=form.querySelector('[name="section"]:checked')?.value;
+  const previewOnly=form.hasAttribute('data-scoring-locked')&&section!==sections[0];
   options.replaceChildren();
   if(!sameSavedMatchup(form)){
     output.textContent='Save changes to the teams or kickoff before fetching their odds.';
@@ -1230,7 +1232,8 @@ async function fetchGameOdds(button){
   try{
     const {lines}=await cfbdRequest('game-odds?game='+encodeURIComponent(form.elements.game.value));
     if(!lines.length){
-      output.textContent='CFBD returned no odds for a unique matchup at this kickoff. You can enter a line manually.';
+      output.textContent='CFBD returned no odds for a unique matchup at this kickoff.'+
+        (previewOnly?'':' You can enter a line manually.');
       return;
     }
     draftLines.set(form,lines);
@@ -1240,6 +1243,12 @@ async function fetchGameOdds(button){
       line.overUnder!=null?'Total '+line.overUnder:'',
       ...['away','home'].map(side=>line[side+'Moneyline']==null?'':team(side)+' '+signedOdds(line[side+'Moneyline']))
     ].filter(Boolean).join(' · ');
+    if(previewOnly){
+      options.innerHTML='<ul>'+lines.map(line=>'<li><strong>'+esc(line.provider)+'</strong> · '+
+        esc(describe(line))+'</li>').join('')+'</ul>';
+      output.textContent='Odds shown for reference. This game’s scoring line is locked.';
+      return;
+    }
     options.innerHTML='<label>Odds provider<select name="cfbdProvider">'+lines.map((line,index)=>
       '<option value="'+index+'">'+esc(line.provider+' · '+describe(line))+'</option>').join('')+
       '</select></label><button type="button" data-action="apply-cfbd-lines">Apply odds to game</button>';
