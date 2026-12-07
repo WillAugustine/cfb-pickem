@@ -3,6 +3,7 @@ const status = document.querySelector('#status');
 const pickStatus = document.querySelector('#pick-save-status');
 const path = location.pathname;
 const printRoute=path==='/sheets/print';
+const comparisonRoute=path==='/sheets/compare';
 const printParams=printRoute?new URLSearchParams(location.search):null;
 const sections = ['Money Line', 'Over/Under', 'Spreads', 'College Football Playoffs'];
 const playoffSection=sections[3];
@@ -10,6 +11,10 @@ const entryFee=20;
 const eastern = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York', timeZoneName: 'short',
   month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit'
+});
+const bracketKickoff=new Intl.DateTimeFormat('en-US',{
+  timeZone:'America/New_York',weekday:'short',month:'short',day:'numeric',
+  hour:'numeric',minute:'2-digit',timeZoneName:'short'
 });
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[char]);
@@ -38,6 +43,12 @@ async function refresh(keepDrafts=false) {
     const response=await fetch('/api/participants');
     if(!response.ok)throw Error('Could not load participants. Refresh to retry.');
     state.participants=(await response.json()).participants;
+  }
+  if(comparisonRoute&&state.user)await loadComparison();
+  if((path==='/standings'||comparisonRoute)&&state.sheetDeadline!=null&&!state.standingsReleased){
+    clearTimeout(sheetLockTimer);
+    const delay=Math.max(25,state.sheetDeadline-state.now+25);
+    sheetLockTimer=setTimeout(()=>refresh().catch(error=>status.textContent=error.message),Math.min(delay,2147483647));
   }
   const drafts=keepDrafts?main.querySelector('#game-drafts'):null;
   render();
@@ -155,23 +166,125 @@ function schedule(interactive, sheetView=false) {
     games.map(game => matchup(game, interactive, sheetView||interactive, sheetView)).join('')+'</section>').join('');
 }
 
+function leagueSummary(){
+  const count=state.participants||0;
+  return '<p class="pot-summary">Running pot <strong>$'+
+    ((state.paidEntries||0)*entryFee).toLocaleString('en-US')+'</strong> · '+count.toLocaleString('en-US')+
+    (count===1?' participant':' participants')+'</p>';
+}
+
+function standingsReleaseNote(){
+  return state.sheetDeadline==null?'Standings and other players’ sheets will be available once all sheets lock. The lock time is still to be announced.':
+    'Standings and other players’ sheets will be available when all sheets lock at '+esc(eastern.format(state.sheetDeadline))+'.';
+}
+
 function board(preview=false) {
   const entries=preview?state.ranks.slice(0,5):state.ranks;
+  const select=!preview&&state.user;
+  const ownIds=new Set(state.sheets.map(sheet=>sheet.id));
   const rows = entries.map(entry => {
     const eligibility=entry.eligible?'Pot rank #'+entry.potRank:entry.forFun?'Just for fun · Ineligible':'Unpaid · Ineligible';
-    return '<tr class="'+(entry.eligible?'':'standing-ineligible')+'"><td>'+entry.rank+'</td><td>'+esc(entry.name)+
-      '<small class="standing-status">'+esc(entry.owner)+' · '+eligibility+'</small></td><td class="digits">'+entry.points+
+    const against=select&&ownIds.size&&!ownIds.has(entry.id)?
+      '<a class="standings-compare-link" href="/sheets/compare?from=standings&amp;against='+encodeURIComponent(entry.id)+'">'+
+      'Compare against my sheet</a>':'';
+    return '<tr class="'+(entry.eligible?'':'standing-ineligible')+'">'+
+      (select?'<td><input type="checkbox" name="sheet" value="'+esc(entry.id)+'" aria-label="Select '+esc(entry.name+' by '+entry.owner)+'"></td>':'')+
+      '<td>'+entry.rank+'</td><td>'+esc(entry.name)+
+      '<small class="standing-status">'+esc(entry.owner)+' · '+eligibility+'</small>'+against+'</td><td class="digits">'+entry.points+
       '</td><td class="digits">'+entry.remaining+'</td></tr>';
   }).join('');
-  const content = rows
-    ? '<table><thead><tr><th scope="col">Rank</th><th scope="col">Sheet</th><th scope="col">Pts</th>'+
-      '<th scope="col">'+(preview?'Pts left':'Possible points remaining')+'</th></tr></thead><tbody>'+rows+'</tbody></table>'+
-      (preview?'':'<small>Remaining points count saved picks that can still earn points. Ties go to the guess closest to the championship game’s combined score.</small>')
-    : '<p class="gap">'+(state.user?'Sheets appear after their first saved pick.':'Sign in to see league standings.')+'</p>';
-  return '<section class="panel scoreboard"><h2>Scoreboard</h2><p class="pot-summary">Pot <strong>$'+
-    ((state.paidEntries||0)*entryFee).toLocaleString('en-US')+'</strong> · $'+entryFee+
-    ' per sheet · Winner takes all</p>'+content+
+  const table='<table><thead><tr>'+(select?'<th scope="col">Compare</th>':'')+
+    '<th scope="col">Rank</th><th scope="col">Sheet</th><th scope="col">Pts</th>'+
+    '<th scope="col">'+(preview?'Pts left':'Possible points remaining')+'</th></tr></thead><tbody>'+rows+'</tbody></table>';
+  let content='<p class="gap">'+(state.user?'Sheets appear after their first saved pick.':'Sign in to see league standings.')+'</p>';
+  if(rows)content=preview?table:'<form action="/sheets/compare" method="get" data-compare-form class="standings-compare">'+
+    '<input type="hidden" name="from" value="standings"><div class="tools"><button type="submit">Compare selected sheets</button>'+
+    '<a class="standings-compare-link" href="/sheets/compare?from=standings">Browse all sheets</a></div>'+
+    '<p data-compare-validation role="alert" hidden></p><div class="comparison-scroll" tabindex="0" aria-label="League standings">'+table+'</div></form>'+
+    '<small>Remaining points count saved picks that can still earn points. Ties go to the guess closest to the championship game’s combined score.</small>';
+  if(!state.standingsReleased)content='<p class="gap">'+standingsReleaseNote()+'</p>';
+  else if(select&&!rows)content+='<a class="standings-compare-link" href="/sheets/compare?from=standings">Browse sheets to compare</a>';
+  return '<section class="panel scoreboard"><h2>Scoreboard</h2>'+leagueSummary()+content+
     (preview&&state.user?'<a class="home-standings-link" href="/standings">Full standings</a>':'')+'</section>';
+}
+
+async function loadComparison(){
+  const params=new URLSearchParams(location.search);
+  const target=params.get('against');
+  const mine=params.get('mine')||(state.sheets.length===1?state.sheets[0].id:null);
+  const requested=new URLSearchParams();
+  for(const sheet of params.getAll('sheet'))requested.append('sheet',sheet);
+  if(target){
+    if(mine&&state.sheets.some(sheet=>sheet.id===mine))requested.append('sheet',mine);
+    requested.append('sheet',target);
+  }
+  const response=await fetch('/api/sheet-comparison?'+requested);
+  if(!response.ok)throw Error('Could not load sheets to compare. Refresh to try again.');
+  state.comparison=await response.json();
+}
+
+function comparisonTable(entries){
+  if(!state.games.length)return panel('Pick comparison','<p>Pick comparison will be available once games are scheduled.</p>');
+  const picks=entries.map(entry=>new Map(entry.picks.map(pick=>[pick.game,pick])));
+  const totals=entries.map(entry=>new Map(entry.totals.map(pick=>[pick.game,pick.side])));
+  const groups=new Map(sections.map(section=>[section,[]]));
+  const gameRow=(label,detail,values)=>{
+    const same=values.every(value=>value===values[0]);
+    return '<tr data-comparison-row'+(same?' data-same':'')+'><th scope="row">'+esc(label)+
+      (detail?'<small>'+esc(detail)+'</small>':'')+'</th>'+values.map(value=>
+        '<td>'+(value!=null?esc(value):'<span class="muted">No pick</span>')+'</td>').join('')+'</tr>';
+  };
+  for(const game of state.games){
+    if(!groups.has(game.section))groups.set(game.section,[]);
+    const matchup=[state.slots[game.id].away.actual,state.slots[game.id].home.actual].filter(Boolean).join(' vs. ');
+    const values=picks.map(sheet=>{
+      const pick=sheet.get(game.id);
+      if(!pick)return null;
+      const team=pick.team||state.slots[game.id][pick.side].actual;
+      if(!team||game.home_spread==null)return team||null;
+      const spread=pick.side==='home'?game.home_spread:-game.home_spread;
+      return team+(spread?' '+(spread>0?'+':'−')+Math.abs(spread):' (pick’em)');
+    });
+    groups.get(game.section).push(gameRow(game.bowl,matchup,values));
+    if(game.total_line!=null)groups.get(game.section).push(gameRow('Over/Under',game.total_line+' total points',
+      totals.map(sheet=>({over:'Over',under:'Under'})[sheet.get(game.id)]||null)));
+  }
+  if(state.games.some(game=>game.championship))groups.get(playoffSection).push(gameRow('Championship tiebreaker','Combined points',
+    entries.map(entry=>entry.guess==null?null:String(entry.guess))));
+  return '<section class="panel comparison-results"><div class="row"><h2>Pick comparison</h2>'+
+    '<label class="check-label"><input type="checkbox" data-compare-differences> Only differences</label></div>'+
+    '<p data-no-differences hidden>These sheets have the same picks.</p>'+
+    '<div class="comparison-scroll" tabindex="0" aria-label="Side-by-side pick comparison"><table class="comparison-table"><thead>'+
+    '<tr><th scope="col">Game or pick</th>'+entries.map(entry=>'<th scope="col">'+esc(entry.name)+
+      '<small>'+esc(entry.is_mine?'Your sheet':entry.owner)+'</small></th>').join('')+'</tr></thead>'+
+    [...groups].filter(([,rows])=>rows.length).map(([label,rows])=>'<tbody><tr class="comparison-section"><th scope="rowgroup" colspan="'+
+      (entries.length+1)+'">'+esc(label)+'</th></tr>'+rows.join('')+'</tbody>').join('')+'</table></div></section>';
+}
+
+function comparisonPage(){
+  const {sheets,entries,released,unavailable}=state.comparison;
+  const params=new URLSearchParams(location.search);
+  const fromStandings=params.get('from')==='standings';
+  const from=fromStandings?'<input type="hidden" name="from" value="standings">':'';
+  const back=fromStandings?'<a href="/standings">Back to standings</a>':'<a href="/sheets">Back to my sheets</a>';
+  const against=sheets.find(sheet=>sheet.id===params.get('against')&&!sheet.is_mine);
+  const needsOwn=against&&state.sheets.length>1&&!entries.some(entry=>entry.is_mine);
+  const select=needsOwn?'<form action="/sheets/compare" method="get" data-compare-form data-against>'+from+
+    '<input type="hidden" name="against" value="'+esc(against.id)+'"><label>Choose one of your sheets to compare against '+
+    esc(against.name)+'<select name="mine" required><option value="">Select your sheet</option>'+
+    sheets.filter(sheet=>sheet.is_mine).map(sheet=>'<option value="'+esc(sheet.id)+'">'+esc(sheet.name)+'</option>').join('')+
+    '</select></label><button type="submit">Compare against my sheet</button></form>':
+    sheets.length<2?'<p>'+(!released?'You can compare your own sheets before the lock. Create a second sheet to compare now.':'At least two sheets are needed to compare picks.')+'</p>':
+    '<form action="/sheets/compare" method="get" data-compare-form>'+from+
+    '<fieldset class="comparison-picker"><legend>Choose two or more sheets</legend>'+
+    sheets.map(sheet=>'<label class="check-label"><input type="checkbox" name="sheet" value="'+esc(sheet.id)+'" '+
+      (entries.some(entry=>entry.id===sheet.id)?'checked':'')+'><span><strong>'+esc(sheet.name)+'</strong><small>'+
+      esc(sheet.is_mine?'Your sheet':sheet.owner)+'</small></span></label>').join('')+'</fieldset>'+
+    '<p data-compare-validation role="alert" hidden></p><button type="submit">Compare selected sheets</button></form>';
+  return back+heading('Compare sheets')+panel('Select sheets',
+    (released?'':'<p>'+standingsReleaseNote()+'</p>')+
+    (unavailable?'<p role="status">Some selected sheets are unavailable.</p>':'')+select)+
+    (entries.length>1?comparisonTable(entries):'');
 }
 
 function auth() {
@@ -323,8 +436,8 @@ function admin() {
     '<button type="button" data-action="save-drafts">Save games</button></div>';
   const games=state.games.filter(game=>(game.section===playoffSection)===bracket).sort((a,b)=>a.kickoff-b.kickoff);
   const recordImport=bracket&&games.length?'<div class="import-panel">'+
-    '<p>Fill missing overall and conference records for saved playoff teams using the CFBD season above.</p>'+
-    '<button type="button" class="secondary" data-action="bracket-records">Fill missing team records</button></div>':'';
+    '<p>Use the CFBD season above to fill missing records and update recent results and scoring averages for saved playoff teams.</p>'+
+    '<button type="button" class="secondary" data-action="bracket-records">Import team stats</button></div>':'';
   const edits=bracket?games.map(game=>lineupGame(game,true)).join(''):bowlLineup(games);
   const results=games.filter(game=>game.kickoff<=Date.now()).map(game=>{
     const slots=state.slots[game.id];
@@ -447,8 +560,9 @@ function sheetsPage(){
     '<div class="row"><h2 id="'+id+'-title">'+title+'</h2><button type="button" class="quiet" data-action="close-sheet-dialog">Close</button></div>'+
     content+'<p class="pick-warning" data-dialog-status role="alert"></p></dialog>';
   const title=sheet?esc(sheet.name):'My pick sheets';
-  const print='<div class="tools noprint"><a class="button secondary" target="_blank" rel="noopener" href="/sheets/print">Print blank sheet</a>'+
-    (sheet?'<a class="button secondary" target="_blank" rel="noopener" data-print-saved href="/sheets/print?sheet='+encodeURIComponent(sheet.id)+'">Print saved sheet</a>':'')+'</div>';
+  const actions='<div class="tools noprint"><a class="button secondary" target="_blank" rel="noopener" href="/sheets/print">Print blank sheet</a>'+
+    (sheet?'<a class="button secondary" target="_blank" rel="noopener" data-print-saved href="/sheets/print?sheet='+encodeURIComponent(sheet.id)+'">Print saved sheet</a>'+
+      '<a class="button secondary" data-compare-link href="/sheets/compare?sheet='+encodeURIComponent(sheet.id)+'">Compare sheets</a>':'')+'</div>';
   const banner='<div class="sheet-deadline noprint" role="status"><strong>'+
     (sheetDeadline==null?'Sheet deadline pending':locked?'All sheets locked at '+esc(eastern.format(sheetDeadline)):
       'All sheets lock at '+esc(eastern.format(sheetDeadline)))+'</strong><p>'+
@@ -461,7 +575,8 @@ function sheetsPage(){
     '<button type="button" class="secondary" data-action="open-sheet-payment">Edit payment</button></div>':'';
   return banner+manager+
     '<section class="sheet-masthead noprint"><div><span class="eyebrow">'+(sheet?'Active sheet':'My pick sheets')+'</span><h1>'+title+'</h1>'+
-    (sheet?'<p>'+savedCount(sheet)+' of '+count+' picks saved</p>':'')+'</div>'+print+'</section>'+
+    (sheet?'<p>'+savedCount(sheet)+' of '+count+' picks saved</p>':'')+'</div>'+
+    actions+'</section>'+
     paymentControl+(!locked?dialog('new-sheet-dialog','New sheet',create):'')+
     (!locked&&sheets.length?dialog('delete-sheet-dialog','Delete sheet',
       '<form data-op="sheet-delete"><input type="hidden" name="sheet">'+
@@ -547,8 +662,12 @@ function playoffBracket(interactive,paper=null, sheetPicks=state.picks){
         '" aria-label="About '+esc(name)+'" title="Team information">ⓘ</button></div>';
     }).join('');
     const missing=state.sheet&&!saved.has(game.id);
-    return '<article class="bracket-matchup'+(missing?' bracket-missing':'')+'" title="'+esc(game.bowl+(missing?' · Pick missing':''))+
-      '" aria-label="'+esc(game.bowl+(missing?' · Pick missing':''))+'" data-column="'+(column+1)+'" data-row="'+(row+2)+'">'+picks+'</article>';
+    const name=game.bowl||roundNames[column]||'Playoff game';
+    const kickoff=bracketKickoff.format(game.kickoff);
+    const header='<div class="bracket-matchup-heading"><h4>'+esc(name)+'</h4>'+
+      '<time datetime="'+new Date(game.kickoff).toISOString()+'">'+esc(kickoff)+'</time></div>';
+    return '<article class="bracket-matchup'+(missing?' bracket-missing':'')+'" title="'+esc(name+(missing?' · Pick missing':''))+
+      '" aria-label="'+esc(name+' · '+kickoff+(missing?' · Pick missing':''))+'" data-column="'+(column+1)+'" data-row="'+(row+2)+'">'+header+picks+'</article>';
   }).join('');
   const connectors=games.flatMap(game=>{
     const target=positions.get(game.id);
@@ -558,7 +677,7 @@ function playoffBracket(interactive,paper=null, sheetPicks=state.picks){
         (source.row+2)+'" data-columns="'+(target.column-source.column)+'" data-delta="'+(target.row-source.row)+'"></div>';
     });
   }).join('');
-  const bracket='<div class="bracket-scroll" tabindex="0" aria-label="Playoff bracket, scroll to see later rounds"><div class="bracket-grid" data-columns="'+
+  const bracket='<div class="bracket-scroll" tabindex="0" aria-label="Playoff bracket, scroll to see later rounds"><div class="bracket-grid'+(paper?'':' bracket-with-kickoffs')+'" data-columns="'+
     columnCount+'">'+(paper?'':headings+connectors)+cards+'</div></div>';
   if(paper)return '<section class="paper-section"><h2>College Football Playoff Bracket</h2>'+
     '<p class="paper-instructions">Circle each first-round winner and write your winners on the lines for later rounds. Teams with a bye start in the second round. Each correct winner earns 2 points.</p>'+bracket+'</section>';
@@ -655,7 +774,7 @@ function positionBracket(){
   }
 }
 
-function showTeamInfo(gameId,side){
+async function showTeamInfo(gameId,side){
   const game=state.games.find(entry=>entry.id===gameId);
   const dialog=main.querySelector('#bracket-team-info');
   if(!game||!dialog)return;
@@ -664,9 +783,26 @@ function showTeamInfo(gameId,side){
     .filter(([,value])=>value);
   dialog.querySelector('.team-dialog-body').innerHTML='<h2 id="team-dialog-title">'+esc(game[side])+'</h2>'+
     (info.length?'<dl>'+info.map(([label,value])=>'<dt>'+label+'</dt><dd>'+esc(value)+'</dd>').join('')+'</dl>':'')+
-    (game[side+'_fact']?'<p>'+esc(game[side+'_fact'])+'</p>':!info.length?'<p>No team details have been added.</p>':'');
+    (game[side+'_fact']?'<p>'+esc(game[side+'_fact'])+'</p>':'')+
+    '<div class="bracket-team-stats" aria-live="polite"><p>Loading team stats…</p></div>';
   dialog.setAttribute('aria-labelledby','team-dialog-title');
   dialog.showModal();
+  const target=dialog.querySelector('.bracket-team-stats');
+  try{
+    const params=new URLSearchParams({game:gameId,side});
+    const response=await fetch('/api/bracket-team?'+params);
+    if(!response.ok)throw Error('Team stats unavailable');
+    const {season,stats}=await response.json();
+    if(!target.isConnected||!dialog.open)return;
+    if(!stats){target.textContent='Recent results and scoring averages are unavailable.';return}
+    target.innerHTML='<h3>'+esc(season)+' regular season</h3><dl>'+
+      '<dt>Points scored per game</dt><dd>'+stats.pointsFor.toFixed(1)+'</dd>'+
+      '<dt>Points allowed per game</dt><dd>'+stats.pointsAgainst.toFixed(1)+'</dd></dl>'+
+      '<h3>Recent results <small>Newest first</small></h3><ul>'+stats.recent.map(game=>{
+        const result=game.scored>game.allowed?'W':game.scored<game.allowed?'L':'T';
+        return '<li><span>'+esc(game.opponent)+'</span><strong>'+result+' '+game.scored+'–'+game.allowed+'</strong></li>';
+      }).join('')+'</ul>';
+  }catch{target.textContent='Recent results and scoring averages could not be loaded.'}
 }
 
 function desiredOutcome(game) {
@@ -745,11 +881,13 @@ function render() {
     document.body.classList.add('home-page');
     main.innerHTML=home();
   }
+  else if(path==='/standings'&&!state.standingsReleased)main.innerHTML=heading('Standings')+board();
   else if (!user && path!=='/upcoming') main.innerHTML=auth();
   else if (path==='/login') location.replace('/sheets');
   else if (path==='/admin'||path==='/admin/bracket'||path==='/admin/participants') main.innerHTML=admin();
   else if (path==='/upcoming') main.innerHTML=upcomingPage();
   else if (path==='/standings') main.innerHTML=heading('Standings')+board();
+  else if(comparisonRoute)main.innerHTML=comparisonPage();
   else {
     const bracketScroll=main.querySelector('.bracket-scroll')?.scrollLeft||0;
     const sheetScroll=main.querySelector('.sheet-card-list')?.scrollLeft||0;
@@ -780,7 +918,9 @@ async function mutate(op,body) {
     await refresh(op==='game-details'||op==='cfbd/bracket-records');
     if(op==='game-details')document.getElementById('lineup-'+body.game)?.querySelector('summary')?.focus();
     if(op==='cfbd/bracket-records'){
-      status.textContent=data.count?'Filled missing team details.':'No missing team details matched CFBD records.';
+      const detail='Scoring and recent results imported for '+data.teams+(data.teams===1?' team.':' teams.');
+      status.textContent=(data.teams?detail:'No completed games matched the saved playoff teams.')+
+        (data.count?' Missing team records were filled in.':'')+(data.partial?' One CFBD feed was unavailable.':'');
       return;
     }
     status.textContent=op==='sheet-delete'?'Sheet deleted.':'Saved.';
@@ -932,6 +1072,14 @@ async function printFresh(button){
 
 document.addEventListener('submit',event=>{
   if(event.target.method==='dialog')return;
+  if(event.target.hasAttribute('data-compare-form')){
+    if(event.target.hasAttribute('data-against')||new FormData(event.target).getAll('sheet').length>=2)return;
+    event.preventDefault();
+    const message=event.target.querySelector('[data-compare-validation]');
+    message.hidden=false;
+    message.textContent='Select at least two sheets to compare.';
+    return;
+  }
   event.preventDefault();
   const form=event.target;
   if(form.dataset.op==='game'){saveDrafts();return}
@@ -954,6 +1102,16 @@ document.addEventListener('submit',event=>{
   mutate(form.dataset.op,data);
 });
 document.addEventListener('change',event=>{
+  if(event.target.hasAttribute('data-compare-differences')){
+    const showingDifferences=event.target.checked;
+    const table=main.querySelector('.comparison-table');
+    for(const body of table.tBodies){
+      body.hidden=showingDifferences&&!body.querySelector('[data-comparison-row]:not([data-same])');
+      body.querySelectorAll('[data-same]').forEach(row=>row.hidden=showingDifferences);
+    }
+    main.querySelector('[data-no-differences]').hidden=!showingDifferences||
+      Boolean(table.querySelector('[data-comparison-row]:not([data-same])'));
+  }
   if(event.target.id==='print-sheet-select'&&event.target.value)
     location.assign('/sheets/print?sheet='+encodeURIComponent(event.target.value));
   if(event.target.name==='paymentMethod')syncPayment(event.target.form);
@@ -967,10 +1125,10 @@ document.addEventListener('input',event=>{
   if(event.target.name==='away'||event.target.name==='home')syncTeamNames(event.target.form);
 });
 document.addEventListener('click',event=>{
-  const printLink=event.target.closest('[data-print-saved]');
+  const printLink=event.target.closest('[data-print-saved], [data-compare-link]');
   if(printLink&&pickQueue.length){
     event.preventDefault();
-    showPickStatus('saving','Wait for picks to finish saving before opening the printable sheet.');
+    showPickStatus('saving','Wait for picks to finish saving before opening another view.');
     return;
   }
   const button=event.target.closest('button');

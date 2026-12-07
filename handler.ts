@@ -34,7 +34,7 @@ export default {async fetch(request:Request,env:Env){
   const url=new URL(request.url),path=url.pathname;
   if(!path.startsWith('/api/')){
     if(path==='/groups'||path==='/create')return Response.redirect(new URL('/sheets',url),302);
-    const key=['/','/login','/sheets','/sheets/print','/standings','/admin','/admin/bracket','/admin/participants','/upcoming'].includes(path)?'/':path;
+    const key=['/','/login','/sheets','/sheets/print','/sheets/compare','/standings','/admin','/admin/bracket','/admin/participants','/upcoming'].includes(path)?'/':path;
     if(!Object.hasOwn(assets,key))return new Response('Page not found',{status:404});
     if(key==='/fonts/Graduate-Regular.ttf'){
       const bytes=Uint8Array.from(atob(assets[key]),char=>char.charCodeAt(0));
@@ -54,6 +54,18 @@ export default {async fetch(request:Request,env:Env){
       s.payment_other,s.estimated_mail_date,s.paid_at FROM users u LEFT JOIN sheets s ON s.uid=u.id
       ORDER BY COALESCE(u.full_name,u.name) COLLATE NOCASE,u.id,s.name COLLATE NOCASE,s.id`).all();
     return json({participants:rows.results});
+  }
+  if(path==='/api/bracket-team'&&request.method==='GET'){
+    if(!user)fail('Sign in to view team stats.',401);
+    const side=url.searchParams.get('side');
+    if(side!=='away'&&side!=='home')fail('Choose a bracket team.');
+    const game=await query('SELECT * FROM games WHERE id=? AND section=?',
+      clean(url.searchParams.get('game')),playoffSection).first();
+    if(!game||game[side+'_source']||!game[side]||game.bowl.startsWith('[Test] '))return json({stats:null});
+    const season=seasonForDay(new Date(game.kickoff).toISOString().slice(0,10));
+    const profile=await query('SELECT stats FROM bracket_team_stats WHERE season=? AND school_key=?',
+      season,schoolKey(game[side])).first();
+    return json({season,stats:profile?JSON.parse(profile.stats):null});
   }
   if(request.method==='GET'&&path.startsWith('/api/cfbd/')){
     if(!user?.admin)fail('Admin access required.',403);
@@ -163,7 +175,36 @@ export default {async fetch(request:Request,env:Env){
       location:[event.venue?.name,event.venue?.city,event.venue?.state].filter(Boolean).join(', ')
     }}).filter((game:any)=>game.away&&game.home&&Number.isFinite(game.kickoff))});
   }
+  if(request.method==='GET'&&path==='/api/sheet-comparison'){
+    if(!user)fail('Sign in to compare sheets.',401);
+    const deadline=await query(`SELECT MIN(kickoff) AS kickoff FROM (${kickoffs})`).first();
+    const released=deadline?.kickoff!=null&&now>=deadline.kickoff;
+    const {results:sheets}=await query(`SELECT s.id,s.name,u.name AS owner,s.uid=? AS is_mine
+      FROM sheets s JOIN users u ON u.id=s.uid
+      WHERE ? OR s.uid=? ORDER BY is_mine DESC,s.name COLLATE NOCASE,u.name,s.id`,user.id,Number(released),user.id).all();
+    const requested=[...new Set(url.searchParams.getAll('sheet'))];
+    const available=new Map(sheets.map(sheet=>[sheet.id,sheet]));
+    const selected=requested.map(id=>available.get(id)).filter(Boolean);
+    const entries=selected.map(sheet=>({...sheet,
+      picks:[] as {game:string,side:string,team:string|null}[],totals:[] as {game:string,side:string}[],guess:null as number|null
+    }));
+    if(entries.length){
+      const ids=JSON.stringify(entries.map(sheet=>sheet.id));
+      const [teamPicks,totalPicks,guesses]=await Promise.all([
+        query('SELECT sheet,game,side,team FROM sheet_picks WHERE sheet IN (SELECT value FROM json_each(?))',ids).all(),
+        query('SELECT sheet,game,side FROM total_picks WHERE sheet IN (SELECT value FROM json_each(?))',ids).all(),
+        query('SELECT sheet,winning+losing AS total FROM score_guesses WHERE sheet IN (SELECT value FROM json_each(?))',ids).all()
+      ]);
+      const byId=new Map(entries.map(sheet=>[sheet.id,sheet]));
+      for(const {sheet,...pick} of teamPicks.results)byId.get(sheet)!.picks.push(pick);
+      for(const {sheet,...pick} of totalPicks.results)byId.get(sheet)!.totals.push(pick);
+      for(const guess of guesses.results)byId.get(guess.sheet)!.guess=guess.total;
+    }
+    return json({sheets,entries,released,unavailable:selected.length!==requested.length});
+  }
   if(request.method==='GET' && path==='/api/state'){
+    const deadline=await query(`SELECT MIN(kickoff) AS kickoff FROM (${kickoffs})`).first();
+    const standingsReleased=deadline?.kickoff!=null&&now>=deadline.kickoff;
     const games=(await query('SELECT * FROM games ORDER BY kickoff,id').all()).results;
     const sheets=user?(await query(`SELECT s.*,
       (SELECT COUNT(*) FROM sheet_picks p JOIN games g ON g.id=p.game WHERE p.sheet=s.id) +
@@ -183,28 +224,29 @@ export default {async fetch(request:Request,env:Env){
       final.away_score+final.home_score AS actual_total
     FROM entries e JOIN sheets s ON s.id=e.sheet JOIN users u ON u.id=s.uid
     LEFT JOIN score_guesses guess ON guess.sheet=s.id
-    LEFT JOIN games final ON final.id=guess.game AND final.championship=1`).all()).results:[];
+    LEFT JOIN games final ON final.id=guess.game AND final.championship=1
+    WHERE ? OR s.uid=?`,Number(standingsReleased||Boolean(user.admin)),user.id).all()).results:[];
     const slots=bracketSlots(games);
     const payment=user?{venmo:'@WillAugustine64',last4:env.PAYMENT_VENMO_LAST4||'',address:env.PAYMENT_MAIL_ADDRESS||''}:null;
     const ranks=rankSheets(games,rows,slots);
     let potPosition=0, potRank=0, previousRank=0;
-    const standings=ranks.map(({id,...entry})=>{
+    const standings=standingsReleased?ranks.map(entry=>{
       if(entry.eligible){
         potPosition++;
         if(entry.rank!==previousRank)potRank=potPosition;
         previousRank=entry.rank;
       }
       return {...entry,potRank:entry.eligible?potRank:null};
-    });
-    const paid=await query("SELECT COUNT(*) AS count FROM sheets WHERE paid_at IS NOT NULL AND payment_method IS NOT 'fun'").first();
+    }):[];
+    const league=await query(`SELECT COUNT(DISTINCT uid) AS participants,
+      COUNT(CASE WHEN paid_at IS NOT NULL AND payment_method IS NOT 'fun' THEN 1 END) AS paid FROM sheets`).first();
     const rankBySheet=new Map(ranks.map(entry=>[entry.id,entry]));
     for(const own of sheets){
       const standings=rankBySheet.get(own.id);
       own.points=standings?.points??0;
       own.remaining=standings?.remaining??0;
-      own.rank=standings?.rank??null;
+      own.rank=standingsReleased?standings?.rank??null:null;
     }
-    const deadline=await query(`SELECT MIN(kickoff) AS kickoff FROM (${kickoffs})`).first();
     let printSheets;
     if(user&&url.searchParams.get('print')==='all'){
       const [allPicks,allTotals,allGuesses]=await Promise.all([
@@ -219,7 +261,7 @@ export default {async fetch(request:Request,env:Env){
     const gameEdits=pickedGames?Object.fromEntries(games.map(game=>[game.id,
       game.section!==playoffSection&&game.kickoff>now&&!game.winner&&!pickedGames.has(game.id)])):undefined;
     return json({user,sheets,sheet,games,gameEdits,picks,totals,guess,payment,sheetDeadline:deadline?.kickoff??null,
-      slots:Object.fromEntries(slots),ranks:standings,paidEntries:paid?.count??0,printSheets,now})
+      slots:Object.fromEntries(slots),ranks:standings,standingsReleased,paidEntries:league?.paid??0,participants:league?.participants??0,printSheets,now})
   }
   if(request.method!=='POST')return json({error:'Unknown endpoint'},404);
   if(request.headers.get('Origin')!==url.origin || !request.headers.get('content-type')?.startsWith('application/json'))fail('Request origin rejected',403);
@@ -398,7 +440,12 @@ export default {async fetch(request:Request,env:Env){
     const games=bracket.filter(game=>!game.bowl.startsWith('[Test] ')&&
       seasonForDay(new Date(game.kickoff).toISOString().slice(0,10))===season);
     if(!games.length)fail('No saved playoff games for that season.',404);
-    const records=recordsBySchool(await cfbdGet(env.CFBD_API_KEY,'/records?year='+season));
+    const [recordFeed,gameFeed]=await Promise.allSettled([
+      cfbdGet(env.CFBD_API_KEY,'/records?year='+season),
+      cfbdGet(env.CFBD_API_KEY,'/games?year='+season+'&seasonType=regular')
+    ]);
+    if(recordFeed.status==='rejected'&&gameFeed.status==='rejected')throw recordFeed.reason;
+    const records=recordsBySchool(recordFeed.status==='fulfilled'?recordFeed.value:[]);
     const changes=games.flatMap(game=>['away','home'].flatMap(side=>{
       if(game[side+'_source']||!game[side])return [];
       const record=records.get(schoolKey(game[side]));
@@ -412,8 +459,14 @@ export default {async fetch(request:Request,env:Env){
       return [query(`UPDATE games SET ${updates.join(',')} WHERE id=? AND ${side}=? AND section=?`,
         ...fields.map(([,value])=>value),game.id,game[side],playoffSection)];
     }));
-    const count=changes.length?(await env.DB.batch(changes)).reduce((count,result)=>count+result.meta.changes,0):0;
-    return json({count});
+    const schools=new Set<string>(games.flatMap(game=>['away','home']
+      .filter(side=>!game[side+'_source']&&game[side]).map(side=>schoolKey(game[side]))));
+    const stats=bracketTeamStats(gameFeed.status==='fulfilled'?gameFeed.value:[],schools,now);
+    const writes=stats.map(({school,...stats})=>query(`INSERT INTO bracket_team_stats (season,school_key,stats) VALUES (?,?,?)
+      ON CONFLICT(season,school_key) DO UPDATE SET stats=excluded.stats`,season,school,JSON.stringify(stats)));
+    const results=changes.length||writes.length?await env.DB.batch([...changes,...writes]):[];
+    const count=results.slice(0,changes.length).reduce((count,result)=>count+result.meta.changes,0);
+    return json({count,teams:stats.length,partial:recordFeed.status==='rejected'||gameFeed.status==='rejected'});
   }
   if(path==='/api/cfbd/bracket'){
     const season=cfbdSeason(b.year);
