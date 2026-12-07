@@ -227,6 +227,16 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
 .bracket-grid { --round-width:13rem; --round-gap:1.5rem; --slot-height:1.35rem; display:grid; grid-template-columns:repeat(var(--rounds,1),var(--round-width)); grid-template-rows:auto; grid-auto-rows:var(--slot-height); column-gap:var(--round-gap); width:max-content; padding-bottom:2.8rem }
 .bracket-round { margin-bottom:.65rem; color:var(--pine) }
 .bracket-matchup { display:grid; grid-template-rows:repeat(2,1fr); height:calc(3 * var(--slot-height)); grid-row-end:span 3; align-self:start; background:white; border:1px solid var(--rule); border-radius:5px; z-index:1 }
+@media print { .bracket-matchup-heading { display:none } }
+@media screen {
+  .bracket-with-kickoffs { --slot-height:2.2rem; --match-header:2.9rem }
+  .bracket-with-kickoffs .bracket-matchup { grid-template-rows:var(--match-header) repeat(2,minmax(0,1fr)) }
+  .bracket-with-kickoffs .bracket-connector { top:calc(1.5 * var(--slot-height) + var(--match-header) / 2) }
+  .bracket-matchup-heading { display:grid; align-content:center; gap:.15rem; min-width:0; padding:.3rem .45rem;
+    color:var(--pine); background:#edf3ef; border-bottom:1px solid var(--rule); border-radius:4px 4px 0 0 }
+  .bracket-matchup-heading h4 { margin:0; font-size:.8rem; line-height:1.15; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .bracket-matchup-heading time { color:var(--muted); font-size:.73rem; line-height:1.2 }
+}
 .bracket-team { display:grid; grid-template-columns:minmax(0,1fr) auto; min-height:0 }
 .bracket-team + .bracket-team,.bracket-tbd + .bracket-team,.bracket-team + .bracket-tbd { border-top:1px solid var(--rule) }
 .bracket-pick { display:flex; justify-content:space-between; align-items:center; gap:.2rem; min-width:0; border:0; padding:.2rem .35rem; width:100%; text-align:left; font-size:.82rem }
@@ -243,6 +253,13 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
 #bracket-team-info::backdrop { background:#102d2866 }
 #bracket-team-info dl { display:grid; grid-template-columns:auto 1fr; gap:.4rem .8rem }
 #bracket-team-info dd { margin:0 }
+.bracket-team-stats { margin:.85rem 0; padding-top:.65rem; border-top:1px solid var(--rule) }
+.bracket-team-stats h3 { margin:.35rem 0; font-size:1rem }
+.bracket-team-stats h3 small { color:var(--muted); font-weight:400 }
+.bracket-team-stats ul { list-style:none; padding:0; margin:.25rem 0 0 }
+.bracket-team-stats li { display:flex; justify-content:space-between; gap:.65rem; padding:.23rem 0 }
+.bracket-team-stats li + li { border-top:1px solid var(--rule) }
+.bracket-team-stats li strong { white-space:nowrap }
 @media (max-width: 600px) { .sheet-tools {grid-template-columns:1fr} .bracket-grid {--round-width:11.5rem} }
 @media print {
   .matchup-section-heading,.bracket-round { break-after:avoid }

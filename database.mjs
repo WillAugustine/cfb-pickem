@@ -41,6 +41,10 @@ try {
     db.exec(readFileSync('drizzle/0008_participants.sql','utf8'));
     db.exec('PRAGMA user_version=9');
   }
+  if(version<10){
+    db.exec(readFileSync('drizzle/0009_bracket_team_stats.sql','utf8'));
+    db.exec('PRAGMA user_version=10');
+  }
   db.exec('COMMIT');
 } catch(error){db.exec('ROLLBACK');throw error}
 export const DB={prepare(sql){

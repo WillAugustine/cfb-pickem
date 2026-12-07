@@ -55,6 +55,18 @@ export default {async fetch(request:Request,env:Env){
       ORDER BY COALESCE(u.full_name,u.name) COLLATE NOCASE,u.id,s.name COLLATE NOCASE,s.id`).all();
     return json({participants:rows.results});
   }
+  if(path==='/api/bracket-team'&&request.method==='GET'){
+    if(!user)fail('Sign in to view team stats.',401);
+    const side=url.searchParams.get('side');
+    if(side!=='away'&&side!=='home')fail('Choose a bracket team.');
+    const game=await query('SELECT * FROM games WHERE id=? AND section=?',
+      clean(url.searchParams.get('game')),playoffSection).first();
+    if(!game||game[side+'_source']||!game[side]||game.bowl.startsWith('[Test] '))return json({stats:null});
+    const season=seasonForDay(new Date(game.kickoff).toISOString().slice(0,10));
+    const profile=await query('SELECT stats FROM bracket_team_stats WHERE season=? AND school_key=?',
+      season,schoolKey(game[side])).first();
+    return json({season,stats:profile?JSON.parse(profile.stats):null});
+  }
   if(request.method==='GET'&&path.startsWith('/api/cfbd/')){
     if(!user?.admin)fail('Admin access required.',403);
     const key=env.CFBD_API_KEY;
@@ -398,7 +410,12 @@ export default {async fetch(request:Request,env:Env){
     const games=bracket.filter(game=>!game.bowl.startsWith('[Test] ')&&
       seasonForDay(new Date(game.kickoff).toISOString().slice(0,10))===season);
     if(!games.length)fail('No saved playoff games for that season.',404);
-    const records=recordsBySchool(await cfbdGet(env.CFBD_API_KEY,'/records?year='+season));
+    const [recordFeed,gameFeed]=await Promise.allSettled([
+      cfbdGet(env.CFBD_API_KEY,'/records?year='+season),
+      cfbdGet(env.CFBD_API_KEY,'/games?year='+season+'&seasonType=regular')
+    ]);
+    if(recordFeed.status==='rejected'&&gameFeed.status==='rejected')throw recordFeed.reason;
+    const records=recordsBySchool(recordFeed.status==='fulfilled'?recordFeed.value:[]);
     const changes=games.flatMap(game=>['away','home'].flatMap(side=>{
       if(game[side+'_source']||!game[side])return [];
       const record=records.get(schoolKey(game[side]));
@@ -412,8 +429,14 @@ export default {async fetch(request:Request,env:Env){
       return [query(`UPDATE games SET ${updates.join(',')} WHERE id=? AND ${side}=? AND section=?`,
         ...fields.map(([,value])=>value),game.id,game[side],playoffSection)];
     }));
-    const count=changes.length?(await env.DB.batch(changes)).reduce((count,result)=>count+result.meta.changes,0):0;
-    return json({count});
+    const schools=new Set<string>(games.flatMap(game=>['away','home']
+      .filter(side=>!game[side+'_source']&&game[side]).map(side=>schoolKey(game[side]))));
+    const stats=bracketTeamStats(gameFeed.status==='fulfilled'?gameFeed.value:[],schools,now);
+    const writes=stats.map(({school,...stats})=>query(`INSERT INTO bracket_team_stats (season,school_key,stats) VALUES (?,?,?)
+      ON CONFLICT(season,school_key) DO UPDATE SET stats=excluded.stats`,season,school,JSON.stringify(stats)));
+    const results=changes.length||writes.length?await env.DB.batch([...changes,...writes]):[];
+    const count=results.slice(0,changes.length).reduce((count,result)=>count+result.meta.changes,0);
+    return json({count,teams:stats.length,partial:recordFeed.status==='rejected'||gameFeed.status==='rejected'});
   }
   if(path==='/api/cfbd/bracket'){
     const season=cfbdSeason(b.year);

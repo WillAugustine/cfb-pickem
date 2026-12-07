@@ -30,6 +30,29 @@ function recordsBySchool(rows:unknown){
     .map(row=>[schoolKey(row.team),row]));
 }
 
+type TeamResult={opponent:string,scored:number,allowed:number,kickoff:number};
+function bracketTeamStats(rows:unknown,schools:Set<string>,now:number){
+  const results=new Map<string,TeamResult[]>([...schools].map(school=>[school,[]]));
+  const seen=new Set();
+  for(const row of Array.isArray(rows)?rows:[]){
+    const kickoff=Date.parse(row?.startDate);
+    if(row?.completed!==true||!Number.isFinite(kickoff)||kickoff>now||
+      !validScore(row.homePoints)||!validScore(row.awayPoints))continue;
+    const home=clean(row.homeTeam),away=clean(row.awayTeam);
+    const dedupe=row.id??JSON.stringify([home,away,kickoff]);
+    if(!home||!away||seen.has(dedupe))continue;
+    seen.add(dedupe);
+    results.get(schoolKey(home))?.push({opponent:away,scored:row.homePoints,allowed:row.awayPoints,kickoff});
+    results.get(schoolKey(away))?.push({opponent:home,scored:row.awayPoints,allowed:row.homePoints,kickoff});
+  }
+  return [...results].flatMap(([school,games])=>{
+    if(!games.length)return [];
+    const average=(field:'scored'|'allowed')=>games.reduce((sum,game)=>sum+game[field],0)/games.length;
+    const recent=games.sort((a,b)=>b.kickoff-a.kickoff).slice(0,5);
+    return [{school,gamesPlayed:games.length,pointsFor:average('scored'),pointsAgainst:average('allowed'),recent}];
+  });
+}
+
 function cfbdOdds(rows:unknown,game:{away:string,home:string,kickoff:number}){
   const away=schoolKey(game.away),home=schoolKey(game.home);
   const matches=(Array.isArray(rows)?rows:[]).filter(row=>{

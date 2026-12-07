@@ -11,6 +11,10 @@ const eastern = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York', timeZoneName: 'short',
   month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit'
 });
+const bracketKickoff=new Intl.DateTimeFormat('en-US',{
+  timeZone:'America/New_York',weekday:'short',month:'short',day:'numeric',
+  hour:'numeric',minute:'2-digit',timeZoneName:'short'
+});
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[char]);
 const link = (url, label) => '<a class="button" href="'+url+'">'+label+'</a>';
@@ -323,8 +327,8 @@ function admin() {
     '<button type="button" data-action="save-drafts">Save games</button></div>';
   const games=state.games.filter(game=>(game.section===playoffSection)===bracket).sort((a,b)=>a.kickoff-b.kickoff);
   const recordImport=bracket&&games.length?'<div class="import-panel">'+
-    '<p>Fill missing overall and conference records for saved playoff teams using the CFBD season above.</p>'+
-    '<button type="button" class="secondary" data-action="bracket-records">Fill missing team records</button></div>':'';
+    '<p>Use the CFBD season above to fill missing records and update recent results and scoring averages for saved playoff teams.</p>'+
+    '<button type="button" class="secondary" data-action="bracket-records">Import team stats</button></div>':'';
   const edits=bracket?games.map(game=>lineupGame(game,true)).join(''):bowlLineup(games);
   const results=games.filter(game=>game.kickoff<=Date.now()).map(game=>{
     const slots=state.slots[game.id];
@@ -547,8 +551,12 @@ function playoffBracket(interactive,paper=null, sheetPicks=state.picks){
         '" aria-label="About '+esc(name)+'" title="Team information">ⓘ</button></div>';
     }).join('');
     const missing=state.sheet&&!saved.has(game.id);
-    return '<article class="bracket-matchup'+(missing?' bracket-missing':'')+'" title="'+esc(game.bowl+(missing?' · Pick missing':''))+
-      '" aria-label="'+esc(game.bowl+(missing?' · Pick missing':''))+'" data-column="'+(column+1)+'" data-row="'+(row+2)+'">'+picks+'</article>';
+    const name=game.bowl||roundNames[column]||'Playoff game';
+    const kickoff=bracketKickoff.format(game.kickoff);
+    const header='<div class="bracket-matchup-heading"><h4>'+esc(name)+'</h4>'+
+      '<time datetime="'+new Date(game.kickoff).toISOString()+'">'+esc(kickoff)+'</time></div>';
+    return '<article class="bracket-matchup'+(missing?' bracket-missing':'')+'" title="'+esc(name+(missing?' · Pick missing':''))+
+      '" aria-label="'+esc(name+' · '+kickoff+(missing?' · Pick missing':''))+'" data-column="'+(column+1)+'" data-row="'+(row+2)+'">'+header+picks+'</article>';
   }).join('');
   const connectors=games.flatMap(game=>{
     const target=positions.get(game.id);
@@ -558,7 +566,7 @@ function playoffBracket(interactive,paper=null, sheetPicks=state.picks){
         (source.row+2)+'" data-columns="'+(target.column-source.column)+'" data-delta="'+(target.row-source.row)+'"></div>';
     });
   }).join('');
-  const bracket='<div class="bracket-scroll" tabindex="0" aria-label="Playoff bracket, scroll to see later rounds"><div class="bracket-grid" data-columns="'+
+  const bracket='<div class="bracket-scroll" tabindex="0" aria-label="Playoff bracket, scroll to see later rounds"><div class="bracket-grid'+(paper?'':' bracket-with-kickoffs')+'" data-columns="'+
     columnCount+'">'+(paper?'':headings+connectors)+cards+'</div></div>';
   if(paper)return '<section class="paper-section"><h2>College Football Playoff Bracket</h2>'+
     '<p class="paper-instructions">Circle each first-round winner and write your winners on the lines for later rounds. Teams with a bye start in the second round. Each correct winner earns 2 points.</p>'+bracket+'</section>';
@@ -655,7 +663,7 @@ function positionBracket(){
   }
 }
 
-function showTeamInfo(gameId,side){
+async function showTeamInfo(gameId,side){
   const game=state.games.find(entry=>entry.id===gameId);
   const dialog=main.querySelector('#bracket-team-info');
   if(!game||!dialog)return;
@@ -664,9 +672,26 @@ function showTeamInfo(gameId,side){
     .filter(([,value])=>value);
   dialog.querySelector('.team-dialog-body').innerHTML='<h2 id="team-dialog-title">'+esc(game[side])+'</h2>'+
     (info.length?'<dl>'+info.map(([label,value])=>'<dt>'+label+'</dt><dd>'+esc(value)+'</dd>').join('')+'</dl>':'')+
-    (game[side+'_fact']?'<p>'+esc(game[side+'_fact'])+'</p>':!info.length?'<p>No team details have been added.</p>':'');
+    (game[side+'_fact']?'<p>'+esc(game[side+'_fact'])+'</p>':'')+
+    '<div class="bracket-team-stats" aria-live="polite"><p>Loading team stats…</p></div>';
   dialog.setAttribute('aria-labelledby','team-dialog-title');
   dialog.showModal();
+  const target=dialog.querySelector('.bracket-team-stats');
+  try{
+    const params=new URLSearchParams({game:gameId,side});
+    const response=await fetch('/api/bracket-team?'+params);
+    if(!response.ok)throw Error('Team stats unavailable');
+    const {season,stats}=await response.json();
+    if(!target.isConnected||!dialog.open)return;
+    if(!stats){target.textContent='Recent results and scoring averages are unavailable.';return}
+    target.innerHTML='<h3>'+esc(season)+' regular season</h3><dl>'+
+      '<dt>Points scored per game</dt><dd>'+stats.pointsFor.toFixed(1)+'</dd>'+
+      '<dt>Points allowed per game</dt><dd>'+stats.pointsAgainst.toFixed(1)+'</dd></dl>'+
+      '<h3>Recent results <small>Newest first</small></h3><ul>'+stats.recent.map(game=>{
+        const result=game.scored>game.allowed?'W':game.scored<game.allowed?'L':'T';
+        return '<li><span>'+esc(game.opponent)+'</span><strong>'+result+' '+game.scored+'–'+game.allowed+'</strong></li>';
+      }).join('')+'</ul>';
+  }catch{target.textContent='Recent results and scoring averages could not be loaded.'}
 }
 
 function desiredOutcome(game) {
@@ -780,7 +805,9 @@ async function mutate(op,body) {
     await refresh(op==='game-details'||op==='cfbd/bracket-records');
     if(op==='game-details')document.getElementById('lineup-'+body.game)?.querySelector('summary')?.focus();
     if(op==='cfbd/bracket-records'){
-      status.textContent=data.count?'Filled missing team details.':'No missing team details matched CFBD records.';
+      const detail='Scoring and recent results imported for '+data.teams+(data.teams===1?' team.':' teams.');
+      status.textContent=(data.teams?detail:'No completed games matched the saved playoff teams.')+
+        (data.count?' Missing team records were filled in.':'')+(data.partial?' One CFBD feed was unavailable.':'');
       return;
     }
     status.textContent=op==='sheet-delete'?'Sheet deleted.':'Saved.';
