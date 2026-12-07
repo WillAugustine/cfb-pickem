@@ -157,7 +157,7 @@ function board(preview=false) {
   const content = rows
     ? '<table><thead><tr><th scope="col">Rank</th><th scope="col">Sheet</th><th scope="col">Pts</th>'+
       '<th scope="col">'+(preview?'Pts left':'Possible points remaining')+'</th></tr></thead><tbody>'+rows+'</tbody></table>'+
-      (preview?'':'<small>Remaining points count saved picks that can still earn points. Ties use the combined error on the championship score guess.</small>')
+      (preview?'':'<small>Remaining points count saved picks that can still earn points. Ties go to the guess closest to the championship game’s combined score.</small>')
     : '<p class="gap">'+(state.user?'Sheets appear after their first saved pick.':'Sign in to see league standings.')+'</p>';
   return '<section class="panel scoreboard"><h2>Scoreboard</h2><p class="pot-summary">Pot <strong>$'+
     ((state.paidEntries||0)*entryFee).toLocaleString('en-US')+'</strong> · $'+entryFee+
@@ -310,16 +310,14 @@ function tiebreaker(sheet) {
   const final = state.games.find(game=>game.championship);
   if (!final) return '';
   const guess = state.guess;
-  const print='<p class="printonly saved-score">Winner: '+esc(guess?.winning??'_____')+
-    ' &nbsp; Loser: '+esc(guess?.losing??'_____')+'</p><p class="printonly blank-score">Winner: _____ &nbsp; Loser: _____</p>';
-  const fields=field('Winning team’s points','winning','number','min="0" max="500" value="'+esc(guess?.winning)+'"')+
-    field('Losing team’s points','losing','number','min="0" max="500" value="'+esc(guess?.losing)+'"');
+  const print='<p class="printonly saved-score">Total points: '+esc(guess?.total??'_____')+
+    '</p><p class="printonly blank-score">Total points: _____</p>';
+  const fields=field('Total points for both teams','total','number','min="0" max="1000" step="1" inputmode="numeric" value="'+esc(guess?.total)+'"');
   const control=sheet && !sheetsLocked() && !final.winner
-    ? form('tiebreaker',fields,'Save score guess')
-    : '<p>'+(guess?'Your guess: '+guess.winning+'–'+guess.losing:'No score guess saved.')+'</p>';
-  return panel('Championship tiebreaker','<p>Predict the final score of the College Football Playoff National Championship. '+
-    'Enter how many points you think each team will score. For a 31–24 prediction, enter 31 for the winning team and 24 for the losing team.</p>'+
-    '<p>If sheets finish tied on points, the smallest combined difference from the two actual scores ranks highest.</p>'+
+    ? form('tiebreaker',fields,'Save total guess')
+    : '<p>'+(guess?'Your guess: '+esc(guess.total)+' total points':'No total guess saved.')+'</p>';
+  return panel('Championship tiebreaker','<p>Guess how many points both teams will score in the College Football Playoff National Championship. '+
+    'If you expect a 31–24 final score, enter 55. If sheets finish tied on points, the closest guess wins the tiebreaker.</p>'+
     '<div class="noprint">'+control+'</div>'+print);
 }
 
@@ -598,8 +596,8 @@ function paperDocument({sheet=null,picks=[],totals=[],guess=null}){
     games.map(game=>paperMatchup(game,saved,teamPicks,totalPicks)).join('')+'</section>').join('');
   const tiebreak=state.games.some(game=>game.championship)?'<section class="paper-section paper-tiebreak"><h2>Tie Breaker</h2>'+
     '<p>This only applies when sheets finish with equal points.</p><div class="paper-tiebreak-fields">'+
-    '<strong>What will be the final score of the College Football Playoff National Championship?</strong>'+
-    identity('Winner:',guess?.winning,true)+identity('Loser:',guess?.losing,true)+'</div></section>':'';
+    '<strong>How many points will both teams score in the College Football Playoff National Championship?</strong>'+
+    identity('Total points:',guess?.total,true)+'</div></section>':'';
   return '<article class="paper-sheet" aria-label="'+(saved?'Saved pick sheet':'Blank pick sheet')+'">'+
     '<div class="paper-identification">'+identity('Sheet name:',sheet?.name)+identity('Sheet owner:',sheet?state.user.name:'')+
     (saved?'':identity('Email:',''))+'</div>'+
@@ -768,7 +766,7 @@ document.addEventListener('submit',event=>{
     data.kickoff=new Date(data.kickoff).getTime();
     data.championship=data.championship==='on';
   }
-  for(const name of ['total','spread','winning','losing']){
+  for(const name of ['total','spread']){
     if(name in data)data[name]=data[name]===''?null:Number(data[name]);
   }
   if(op==='result'){
@@ -1067,4 +1065,18 @@ if(path==='/admin'||path==='/admin/bracket'){
   observer.observe(main,{childList:true,subtree:true});
 }
 document.querySelector('footer').innerHTML+=' · <a href="/admin">Commissioner</a>';
+const helpDialog=document.querySelector('#help-dialog');
+document.querySelector('#open-help').addEventListener('click',()=>helpDialog.showModal());
+if(!printRoute&&!path.startsWith('/admin')){
+  const welcomeDialog=document.querySelector('#welcome-dialog');
+  const welcomeKey='bowl-board-welcome-seen';
+  try{
+    if(!localStorage.getItem(welcomeKey)){
+      welcomeDialog.addEventListener('close',()=>localStorage.setItem(welcomeKey,'1'),{once:true});
+      welcomeDialog.showModal();
+    }
+  }catch{
+    // Help remains available if browser storage is blocked.
+  }
+}
 refresh().catch(error=>main.textContent=error.message);

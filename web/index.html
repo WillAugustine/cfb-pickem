@@ -1,4 +1,44 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#102d28"><title>Bowl Board | College Football Pick’em</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head><body>
-<header><div class="bar"><a class="brand" href="/">Bowl Board</a><nav aria-label="Main navigation"><a href="/sheets">My sheets</a><a href="/upcoming">Upcoming games</a><a href="/standings">Standings</a></nav><span id="account"></span></div></header>
-<main id="main"><p>Loading bowl board…</p></main><p role="status" id="status"></p><footer>College Football Pick’em · Questions? <a href="mailto:will.augustine@outlook.com">will.augustine@outlook.com</a></footer></body></html>
+<header><div class="bar"><a class="brand" href="/">Bowl Board</a><nav aria-label="Main navigation"><a href="/sheets">My sheets</a><a href="/upcoming">Upcoming games</a><a href="/standings">Standings</a></nav><div class="account-tools"><span id="account"></span><button id="open-help" class="secondary site-help" type="button" aria-haspopup="dialog"><span aria-hidden="true">?</span> Help</button></div></div></header>
+<main id="main"><p>Loading bowl board…</p></main><p role="status" id="status"></p><footer>College Football Pick’em · Questions? <a href="mailto:will.augustine@outlook.com">will.augustine@outlook.com</a></footer>
+<dialog id="welcome-dialog" class="guide-dialog" aria-labelledby="welcome-title">
+  <h2 id="welcome-title" tabindex="-1" autofocus>Welcome to Bowl Board!</h2>
+  <p>Pick the winners of college football bowl games, fill out a playoff bracket, and follow your score as the games finish. Play just for fun or enter a sheet for a chance to win the pot.</p>
+  <ol>
+    <li><strong>Create an account or sign in.</strong></li>
+    <li><strong>Open My sheets and select New sheet.</strong> You can make multiple sheets with one account. Give each one a different name.</li>
+    <li><strong>Make your picks.</strong> Tap a team to save your choice. A check mark shows what you picked. For Over/Under, pick a team and choose Under or Over. Start your playoff bracket in the first round.</li>
+    <li><strong>Check your sheet before kickoff.</strong> Look for missing picks and save your championship total guess. All sheets lock at the first scheduled kickoff. The deadline is at the top of My sheets.</li>
+  </ol>
+  <p>You can change your picks before the deadline. Select <strong>Help</strong> at the top of the site for a refresher.</p>
+  <form method="dialog"><button>Got it</button></form>
+</dialog>
+<dialog id="help-dialog" class="guide-dialog" aria-labelledby="help-title">
+  <div class="guide-heading">
+    <h2 id="help-title" tabindex="-1" autofocus>How to play</h2>
+    <form method="dialog"><button class="secondary">Close</button></form>
+  </div>
+  <h3>Getting started</h3>
+  <p>Sign in, open <strong>My sheets</strong>, and select <strong>New sheet</strong>. Tap a team to save a pick. Check for missing picks before the deadline at the top of My sheets. All sheets lock at the first scheduled kickoff.</p>
+  <h3>Entry and payment</h3>
+  <p>It’s <strong>$20 per sheet</strong>. The eligible sheet that finishes first wins the entire pot. Choose a payment method when you create a sheet, or use <strong>Edit payment</strong> later. A sheet becomes eligible once Will marks it as paid. Send Venmo payments to <strong>@WillAugustine64</strong>. Email Will for the mailing address if you’re sending cash or a check.</p>
+  <p>Choose <strong>Not paying — just for fun</strong> to play for free and see your score in the standings.</p>
+  <h3>Scoring</h3>
+  <ul>
+    <li><strong>Money Line:</strong> Pick the winner for 2 points. Any odds shown are for reference.</li>
+    <li><strong>Over/Under:</strong> Pick the winner for 2 points. Then pick whether both teams’ scores added together will be under or over the number shown for 1 point. An exact match earns 0 for the total pick.</li>
+    <li><strong>Spreads:</strong> A correct pick earns 2 points. If the favorite shows −4.5, it must win by 5 or more. The other team covers if it wins or loses by 4 or fewer. If the favorite wins by exactly a whole-number spread, neither pick scores.</li>
+    <li><strong>Playoff bracket:</strong> Pick a winner to advance it to the next round, then pick again. Teams with a bye start in the second round. Each correct winner earns 2 points.</li>
+  </ul>
+  <h3>Championship tiebreaker</h3>
+  <p>Guess the combined score of both teams in the College Football Playoff National Championship. If you expect 31–24, enter <strong>55</strong>. Among sheets tied on points, the closest guess ranks highest. Equally close guesses share a rank.</p>
+  <h3>Following the games</h3>
+  <ul>
+    <li><strong>Upcoming games</strong> shows kickoff times, where to watch when listed, and what to root for based on your picks.</li>
+    <li><strong>Standings</strong> shows your rank, points earned, and how many more points your saved picks can still earn.</li>
+    <li><strong>My sheets</strong> lets you print a blank sheet or a copy of your saved picks. Save your picks on the site to enter online.</li>
+  </ul>
+  <p>Questions or need the mailing address? Email <a href="mailto:will.augustine@outlook.com">will.augustine@outlook.com</a>.</p>
+</dialog>
+</body></html>

@@ -28,7 +28,16 @@ header a, .button { text-decoration: none }
 nav { gap: 1.6rem }
 nav a { color: var(--muted); padding: .6rem 0 }
 nav a:hover, nav a[aria-current] { color: var(--pine); text-decoration: underline; text-underline-offset: .45em }
-#account { margin-left: auto }
+.account-tools { margin-left:auto; display:flex; align-items:center; gap:.7rem; flex-wrap:wrap }
+.site-help { min-height:44px; white-space:nowrap }
+.site-help span { font-weight:800 }
+.guide-dialog { width:min(40rem,calc(100% - 2rem)); max-height:calc(100% - 2rem); overflow:auto; padding:clamp(1rem,4vw,1.75rem); border:1px solid var(--rule); border-radius:7px; color:var(--ink); font-size:1rem; line-height:1.55 }
+.guide-dialog::backdrop { background:#102d2899 }
+.guide-dialog p,.guide-dialog li,.guide-dialog h3 { margin-top:.65rem }
+.guide-dialog ol,.guide-dialog ul { padding-left:1.35rem }
+.guide-dialog button { min-height:44px }
+.guide-heading { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.65rem }
+.guide-heading form { margin:0 }
 .button, button {
   display: inline-block; border: 1px solid var(--pine); border-radius: 4px;
   padding: .56rem 1rem; color: white; background: var(--pine); cursor: pointer; font-weight: 500;
@@ -287,7 +296,7 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
 .paper-bracket-bye { margin-top:.07in }
 .paper-favorite { font-size:1.13em; font-weight:bold; white-space:nowrap; text-decoration:underline; text-decoration-thickness:.08em; text-underline-offset:.12em }
 .paper-tiebreak { break-inside:avoid }
-.paper-tiebreak-fields { display:grid; grid-template-columns:2.6fr 1fr 1fr; gap:.15in; text-align:left; margin-top:.13in }
+.paper-tiebreak-fields { display:grid; grid-template-columns:minmax(0,2.6fr) minmax(0,1.4fr); gap:.15in; text-align:left; margin-top:.13in }
 @media screen and (max-width:760px) {
   .paper-sheet { padding:.2in }
   .paper-matchup.paper-has-total { grid-template-columns:minmax(0,1fr) .24in minmax(0,1fr) }

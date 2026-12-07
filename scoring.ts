@@ -72,8 +72,8 @@ function rankSheets(games: Game[], rows: any[], slots: ReturnType<typeof bracket
       if (!game.winner) entry.remaining += 2;
       else if (game.winner === row.side) entry.points += 2;
     }
-    if (row.actual_winning !== null && row.guess_winning !== null) {
-      entry.error = Math.abs(row.actual_winning-row.guess_winning)+Math.abs(row.actual_losing-row.guess_losing);
+    if (row.actual_total !== null && row.guess_total !== null) {
+      entry.error = Math.abs(row.actual_total-row.guess_total);
     }
   }
   const ranked = [...entries.values()].sort((a,b)=>b.points-a.points ||

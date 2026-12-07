@@ -161,14 +161,14 @@ export default {async fetch(request:Request,env:Env){
     const sheet=sheets.find(entry=>entry.id===url.searchParams.get('sheet'))||sheets[0];
     const picks=sheet?(await query('SELECT game,side,team FROM sheet_picks WHERE sheet=?',sheet.id).all()).results:[];
     const totals=sheet?(await query('SELECT game,side FROM total_picks WHERE sheet=?',sheet.id).all()).results:[];
-    const guess=sheet?await query('SELECT game,winning,losing FROM score_guesses WHERE sheet=?',sheet.id).first():null;
+    const guess=sheet?await query('SELECT game,winning+losing AS total FROM score_guesses WHERE sheet=?',sheet.id).first():null;
     const rows=user?(await query(`WITH entries AS (
       SELECT sheet,game,side,team,'team' AS kind FROM sheet_picks
       UNION ALL SELECT sheet,game,side,NULL,'total' FROM total_picks
     )
     SELECT e.*,s.name,u.name AS owner,s.paid_at IS NOT NULL AND s.payment_method IS NOT 'fun' AS eligible,
-      s.payment_method='fun' AS for_fun,guess.winning AS guess_winning,guess.losing AS guess_losing,
-      MAX(final.away_score,final.home_score) AS actual_winning,MIN(final.away_score,final.home_score) AS actual_losing
+      s.payment_method='fun' AS for_fun,guess.winning+guess.losing AS guess_total,
+      final.away_score+final.home_score AS actual_total
     FROM entries e JOIN sheets s ON s.id=e.sheet JOIN users u ON u.id=s.uid
     LEFT JOIN score_guesses guess ON guess.sheet=s.id
     LEFT JOIN games final ON final.id=guess.game AND final.championship=1`).all()).results:[];
@@ -198,7 +198,7 @@ export default {async fetch(request:Request,env:Env){
       const [allPicks,allTotals,allGuesses]=await Promise.all([
         query('SELECT p.sheet,p.game,p.side,p.team FROM sheet_picks p JOIN sheets s ON s.id=p.sheet WHERE s.uid=?',user.id).all(),
         query('SELECT p.sheet,p.game,p.side FROM total_picks p JOIN sheets s ON s.id=p.sheet WHERE s.uid=?',user.id).all(),
-        query('SELECT p.sheet,p.winning,p.losing FROM score_guesses p JOIN sheets s ON s.id=p.sheet WHERE s.uid=?',user.id).all()
+        query('SELECT p.sheet,p.winning+p.losing AS total FROM score_guesses p JOIN sheets s ON s.id=p.sheet WHERE s.uid=?',user.id).all()
       ]);
       printSheets=sheets.map(entry=>({sheet:entry,picks:allPicks.results.filter(pick=>pick.sheet===entry.id),
         totals:allTotals.results.filter(pick=>pick.sheet===entry.id),guess:allGuesses.results.find(pick=>pick.sheet===entry.id)}));
@@ -334,12 +334,14 @@ export default {async fetch(request:Request,env:Env){
     return json({ok:true})
   }
   if(path==='/api/tiebreaker'){
-    if(!validScore(b.winning)||!validScore(b.losing)||b.winning<=b.losing)fail('Enter a winning score higher than the losing score.');
+    if(typeof b.total!=='number'||!Number.isInteger(b.total)||b.total<0||b.total>1000)
+      fail('Enter a whole-number total between 0 and 1000.');
+    // Store a single guess as (total, 0) in the legacy two-score table. Reads sum either format.
     const saved=await query(`INSERT INTO score_guesses (sheet,game,winning,losing)
-      SELECT s.id,g.id,?,? FROM sheets s CROSS JOIN games g
+      SELECT s.id,g.id,?,0 FROM sheets s CROSS JOIN games g
       WHERE s.id=? AND s.uid=? AND g.championship=1 AND ${sheetOpen} AND g.winner IS NULL
       ON CONFLICT(sheet) DO UPDATE SET game=excluded.game,winning=excluded.winning,losing=excluded.losing`,
-      b.winning,b.losing,clean(b.sheet),user.id,Date.now()).run();
+      b.total,clean(b.sheet),user.id,Date.now()).run();
     if(!saved.meta.changes)fail('The tiebreaker is locked or unavailable.',409);
     return json({ok:true});
   }
