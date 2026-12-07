@@ -334,7 +334,17 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
 .sheet-card-stats strong { font-size:1.15rem; font-variant-numeric:tabular-nums }
 .sheet-card-stats small { font-size:.72rem }
 .lineup-game { padding:1rem 0; border-top:1px solid var(--rule) }
-.lineup-game h3 { margin-bottom:.2rem }
+.lineup-section { margin-top:1.25rem }
+.lineup-section > h3 { background:#edf3ec; border-radius:4px; display:flex; align-items:center; justify-content:space-between; gap:.65rem; padding:.65rem .85rem }
+.lineup-section > p { padding:.65rem .85rem }
+.lineup-game h4 { margin:0 0 .2rem; font-size:1.05rem }
+.lineup-game summary { cursor:pointer; color:var(--pine); font-weight:600; padding:.4rem 0 }
+.lineup-game details[open] > summary { margin-bottom:.4rem }
+.type-picker:disabled label { cursor:default }
+.type-picker { flex-wrap:wrap }
+.draft-body [data-edit-status]:empty, .import-panel [data-odds-status]:empty, [data-odds-options]:empty { display:none }
+[data-odds-options] { display:grid; gap:.65rem; justify-items:start }
+[data-odds-options] label { width:100%; min-width:0 }
 .lineup-game p { margin-top:.3rem }
 .lineup-game details { margin:.65rem 0 }
 .remove-lineup { color:#892e24; border-color:#a85045 }

@@ -22,7 +22,7 @@ let state, registering = false, busy = false;
 let sheetLockTimer;
 const sheetsLocked=()=>state.sheetDeadline!=null&&Date.now()>=state.sheetDeadline;
 
-async function refresh() {
+async function refresh(keepDrafts=false) {
   const id = printParams?.get('sheet') || localStorage.getItem('activeSheet') || '';
   const response = await fetch('/api/state?sheet='+encodeURIComponent(id)+(printParams?.has('all')?'&print=all':''));
   if (!response.ok) throw Error('Could not load the bowl board. Refresh to retry.');
@@ -32,7 +32,9 @@ async function refresh() {
     if(!response.ok)throw Error('Could not load participants. Refresh to retry.');
     state.participants=(await response.json()).participants;
   }
+  const drafts=keepDrafts?main.querySelector('#game-drafts'):null;
   render();
+  if(drafts)main.querySelector('#game-drafts')?.replaceWith(drafts);
 }
 
 function sheetTeamParts(game,side,name){
@@ -179,11 +181,11 @@ function auth() {
 }
 
 
-function teamCard(side, game={}, bracket=false) {
+function teamCard(side, game={}, bracket=false, readOnly=false) {
   const title=side==='away'?'Away':'Home';
   const part=(label,suffix,value='')=>'<label>'+label+'<input name="'+side+suffix+'" maxlength="120" value="'+esc(value)+'"></label>';
   return '<fieldset class="team-fields"><legend data-team-label="'+side+'">'+esc(game[side]||title)+'</legend>'+
-    '<label>Team name<input name="'+side+'" maxlength="80" value="'+esc(game[side])+'" '+(bracket?'':'required')+'></label>'+
+    '<label>Team name<input name="'+side+'" maxlength="80" value="'+esc(game[side])+'" '+(bracket?'':'required')+(readOnly?' readonly':'')+'></label>'+
     '<div class="team-metadata">'+
       part('Rank','Rank',game[side+'_rank'])+
       part('Conference','Conference',game[side+'_conference'])+
@@ -191,11 +193,12 @@ function teamCard(side, game={}, bracket=false) {
       part('In conference','ConferenceRecord',game[side+'_conference_record'])+'</div>'+
     '<label>Fun fact<textarea name="'+side+'Fact" maxlength="400" rows="3">'+esc(game[side+'_fact'])+'</textarea></label></fieldset>';
 }
-function sectionPicker(selected='Money Line') {
-  return '<fieldset class="type-picker"><legend>Game type</legend>'+[
-    ['Spreads','Spread'],['Over/Under','Over/Under'],['Money Line','Moneyline']
-  ].map(([value,label])=>'<label><input type="radio" name="section" value="'+value+'" '+
-    (selected===value?'checked':'')+'>'+label+'</label>').join('')+'</fieldset>';
+function sectionPicker(selected='Money Line',locked=false) {
+  const choices=[['Money Line','Moneyline'],['Over/Under','Over/Under'],['Spreads','Spread']];
+  if(!sections.includes(selected))choices.push([selected,selected]);
+  return '<fieldset class="type-picker"'+(locked?' disabled':'')+'><legend>Game section</legend>'+choices
+    .map(([value,label])=>'<label><input type="radio" name="section" value="'+esc(value)+'" '+
+    (selected===value?'checked':'')+'>'+esc(label)+'</label>').join('')+'</fieldset>';
 }
 function moneylineFields(game={}) {
   return ['away','home'].map(side=>{
@@ -210,7 +213,7 @@ function lineFields(game={}) {
     '<div class="line-spread"><label>Favorite<select name="favorite"><option value="away" '+
     (game.home_spread>0?'selected':'')+'>Away</option><option value="home" '+
     (game.home_spread<0?'selected':'')+'>Home</option></select></label>'+
-    '<label>Spread (points)<input type="number" name="spreadPoints" min="0.5" max="500" step="0.5" value="'+
+    '<label>Spread (points)<input type="number" name="spreadPoints" min="0" max="500" step="0.5" value="'+
     esc(game.home_spread==null?'':Math.abs(game.home_spread))+'"></label></div>'+
     '<div class="line-total"><label>Total points line<input type="number" name="total" min="0.5" max="500" step="0.5" value="'+
     esc(game.total_line)+'"></label></div><div class="form-row line-moneyline">'+moneylineFields(game)+'</div></fieldset>';
@@ -218,41 +221,76 @@ function lineFields(game={}) {
 function gameId(game) {
   return '<input type="hidden" name="game" value="'+esc(game.id)+'">';
 }
+function easternKickoff(kickoff){
+  if(!kickoff)return {date:'',time:''};
+  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',
+    month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(kickoff);
+  const part=type=>parts.find(piece=>piece.type===type).value;
+  return {date:part('year')+'-'+part('month')+'-'+part('day'),time:part('hour')+':'+part('minute')};
+}
 function draftForm(game={}, bracket=false) {
-  const category=bracket?'College Football Playoffs':game.section||'Money Line';
-  const feederOptions=state.games.filter(entry=>entry.section==='College Football Playoffs'&&!entry.championship)
-    .map(entry=>'<option value="'+esc(entry.id)+'">'+esc(entry.bowl)+'</option>').join('');
+  const editing=Boolean(game.id);
+  const scoringLocked=editing&&!state.gameEdits?.[game.id];
+  const kickoffLocked=scoringLocked||(editing&&sheetsLocked());
+  const category=bracket?playoffSection:game.section||sections[0];
+  const feederGames=state.games.filter(entry=>entry.section===playoffSection&&!entry.championship);
   const feeders=bracket?'<div class="form-row">'+['away','home'].map(side=>
-    '<label>'+side+' slot from earlier playoff game<select name="'+side+'Source"><option value="">Fixed team</option>'+
-    feederOptions+'</select></label>').join('')+'</div>'+
-    '<label class="check-label"><input type="checkbox" name="championship"> CFP championship and score tiebreaker</label>':'';
-  const header='<div class="draft-header"><strong class="draft-number">Game</strong>'+
-    (bracket?'<span>Bracket</span>':sectionPicker(category))+
-    '<button type="button" class="secondary" data-action="duplicate-this">Duplicate</button>'+
-    '<button type="button" class="secondary" data-action="remove-draft">Remove</button></div>';
+    '<label>'+side+' slot from earlier playoff game<select name="'+side+'Source" '+(editing?'disabled':'')+
+    '><option value="">Fixed team</option>'+feederGames.filter(entry=>entry.id!==game.id)
+      .map(entry=>'<option value="'+esc(entry.id)+'" '+(game[side+'_source']===entry.id?'selected':'')+'>'+esc(entry.bowl)+'</option>').join('')+
+    '</select></label>').join('')+'</div>'+
+    '<label class="check-label"><input type="checkbox" name="championship" '+(game.championship?'checked ':'')+
+    (editing?'disabled':'')+'> CFP championship and score tiebreaker</label>':'';
+  const header='<div class="draft-header"><strong class="draft-number">'+(editing?'Game section':'Game')+'</strong>'+
+    (bracket?'<span>Bracket</span>':sectionPicker(category,scoringLocked))+
+    (editing?'':'<button type="button" class="secondary" data-action="duplicate-this">Duplicate</button>'+
+      '<button type="button" class="secondary" data-action="remove-draft">Remove</button>')+'</div>';
+  const kickoff=easternKickoff(game.kickoff);
   const basics='<div class="form-row"><label>Bowl name<input name="bowl" maxlength="80" value="'+esc(game.bowl)+'" required></label>'+
     '<label>Location<input name="location" maxlength="120" value="'+esc(game.location)+'"></label></div>'+
-    '<div class="form-row"><label>Date<input type="date" name="gameDate" required></label>'+
-    '<label>Kickoff<input type="time" name="gameTime" required></label>'+
-    '<label>Time zone<select name="timeZone"><option value="America/New_York">Eastern (ET)</option>'+
+    '<div class="form-row"><label>Date<input type="date" name="gameDate" value="'+kickoff.date+'" '+(kickoffLocked?'readonly':'required')+'></label>'+
+    '<label>Kickoff<input type="time" name="gameTime" value="'+kickoff.time+'" '+(kickoffLocked?'readonly':'required')+'></label>'+
+    '<label>Time zone<select name="timeZone" '+(kickoffLocked?'disabled':'')+'><option value="America/New_York">Eastern (ET)</option>'+
     '<option value="America/Chicago">Central (CT)</option><option value="America/Denver">Mountain (MT)</option>'+
     '<option value="America/Los_Angeles">Pacific (PT)</option></select></label></div>'+
     '<label>Where to watch<input name="watchOn" maxlength="120" value="'+esc(game.watch_on)+'"></label>';
-  return '<form data-op="game" class="draft-form">'+header+'<div class="draft-body">'+basics+
-    (bracket?'':lineFields(game))+feeders+
-    '<div class="team-fields-grid">'+teamCard('away',game,bracket)+teamCard('home',game,bracket)+'</div></div></form>';
+  const lockNote=!bracket&&scoringLocked?
+    '<p class="muted">The section, scoring lines, teams, and kickoff lock when a pick is saved or the game kicks off. Moneyline odds are informational.</p>':
+    !bracket&&kickoffLocked?'<p class="muted">Kickoff time is fixed once sheets lock.</p>':'';
+  const odds=editing&&!bracket&&(category===sections[0]||!scoringLocked)?
+    '<div class="import-panel"><button type="button" class="secondary" data-action="fetch-game-odds">Fetch latest CFBD odds</button>'+
+    '<div data-odds-options></div><p data-odds-status role="status"></p></div>':'';
+  return '<form data-op="'+(editing?'game-details':'game')+'" class="draft-form"'+(scoringLocked?' data-scoring-locked':'')+'>'+
+    (editing?gameId(game):'')+header+'<div class="draft-body">'+lockNote+basics+
+    (bracket?'':lineFields(game))+odds+feeders+
+    '<div class="team-fields-grid">'+teamCard('away',game,bracket,scoringLocked)+teamCard('home',game,bracket,scoringLocked)+'</div>'+
+    (editing?'<div class="tools"><button type="submit">Save changes</button></div><p data-edit-status role="alert"></p>':'')+'</div></form>';
 }
-function editFields(game) {
-  const section='<label>Section<input name="section" value="'+esc(game.section)+'" required></label>';
-  const line='<label>Over/Under line<input name="total" type="number" step="0.5" value="'+esc(game.total_line)+'"></label>'+
-    '<label>Signed home-team spread<input name="spread" type="number" step="0.5" value="'+esc(game.home_spread)+'"></label>';
-  const details='<label>Location<input name="location" value="'+esc(game.location)+'"></label>'+
-    '<label>Where to watch<input name="watchOn" value="'+esc(game.watch_on)+'"></label>';
-  const team=['away','home'].map(side=>['Rank','Conference','Record','ConferenceRecord'].map(part=>{
-    const key=side+'_'+part.replace(/[A-Z]/g,c=>'_'+c.toLowerCase()).replace(/^_/,'');
-    return '<label>'+esc(game[side])+' '+part+'<input name="'+side+part+'" value="'+esc(game[key])+'"></label>';
-  }).join('')+'<label>'+esc(game[side])+' fun fact<textarea name="'+side+'Fact">'+esc(game[side+'_fact'])+'</textarea></label>').join('');
-  return section+line+moneylineFields(game)+details+'<div class="team-fields-grid">'+team+'</div>';
+function lineupGame(game,bracket){
+  const slots=state.slots[game.id];
+  const teams=['away','home'].map(side=>slots[side].actual||
+    (game[side+'_source']?'Winner of '+(state.games.find(entry=>entry.id===game[side+'_source'])?.bowl||'earlier game'):'TBD')).join(' vs. ');
+  const line=game.section===sections[2]&&game.home_spread!=null?
+    (game.home_spread===0?'Pick’em':(game.home_spread<0?game.home:game.away)+' −'+Math.abs(game.home_spread)):
+    game.section===sections[1]&&game.total_line!=null?'Total '+game.total_line:
+    game.section===sections[0]?['away','home'].filter(side=>game[side+'_moneyline']!=null)
+      .map(side=>game[side]+' '+signedOdds(game[side+'_moneyline'])).join(' · '):'';
+  const meta=[line,game.location,game.watch_on?'Watch on '+game.watch_on:''].filter(Boolean);
+  const status=game.winner?'Final':game.kickoff<=Date.now()?'Awaiting result':'Scheduled';
+  return '<article class="lineup-game" id="lineup-'+esc(game.id)+'"><div class="row"><div><h4>'+esc(game.bowl)+'</h4><strong>'+
+    esc(teams)+'</strong></div><span class="tag">'+status+'</span></div><p>'+
+    esc(eastern.format(game.kickoff))+'</p>'+(meta.length?'<small>'+meta.map(esc).join(' · ')+'</small>':'')+
+    '<details><summary>Edit game</summary>'+draftForm(game,bracket)+
+    '</details><button type="button" class="secondary remove-lineup" data-remove-game="'+esc(game.id)+'">Remove game</button></article>';
+}
+function bowlLineup(games){
+  const categories=[...sections.slice(0,3),...new Set(games.map(game=>game.section).filter(section=>!sections.includes(section)))];
+  return categories.map(section=>{
+    const group=games.filter(game=>game.section===section);
+    return '<section class="lineup-section"><h3>'+esc(section)+' <span class="tag">'+group.length+' game'+
+      (group.length===1?'':'s')+'</span></h3>'+
+      (group.length?group.map(game=>lineupGame(game,false)).join(''):'<p class="muted">No games in this section.</p>')+'</section>';
+  }).join('');
 }
 function admin() {
   const bracket=path==='/admin/bracket';
@@ -277,21 +315,10 @@ function admin() {
     '<button type="button" class="secondary" data-action="duplicate-draft">Duplicate last game</button>'+
     '<button type="button" data-action="save-drafts">Save games</button></div>';
   const games=state.games.filter(game=>(game.section===playoffSection)===bracket).sort((a,b)=>a.kickoff-b.kickoff);
-  const edits=games.map(game=>{
-    const slots=state.slots[game.id];
-    const team=side=>slots[side].actual||state.games.find(entry=>entry.id===game[side+'_source'])?.bowl||'TBD';
-    const teams=['away','home'].map(side=>slots[side].actual?team(side):
-      (game[side+'_source']?'Winner of ':'')+team(side)).join(' vs. ');
-    const line=game.home_spread!=null?'Home spread '+(game.home_spread>0?'+':'')+game.home_spread:
-      game.total_line!=null?'Total '+game.total_line:'';
-    const meta=[game.section,line,game.location,game.watch_on?'Watch on '+game.watch_on:''].filter(Boolean);
-    const status=game.winner?'Final':game.kickoff<=Date.now()?'Awaiting result':'Scheduled';
-    return '<article class="lineup-game"><div class="row"><div><h3>'+esc(game.bowl)+'</h3><strong>'+
-      esc(teams)+'</strong></div><span class="tag">'+status+'</span></div><p>'+
-      esc(eastern.format(game.kickoff))+'</p><small>'+meta.map(esc).join(' · ')+'</small>'+
-      '<details><summary>Edit game</summary>'+form('game-details',gameId(game)+editFields(game),'Save changes')+
-      '</details><button type="button" class="secondary remove-lineup" data-remove-game="'+esc(game.id)+'">Remove game</button></article>';
-  }).join('');
+  const recordImport=bracket&&games.length?'<div class="import-panel">'+
+    '<p>Fill missing overall and conference records for saved playoff teams using the CFBD season above.</p>'+
+    '<button type="button" class="secondary" data-action="bracket-records">Fill missing team records</button></div>':'';
+  const edits=bracket?games.map(game=>lineupGame(game,true)).join(''):bowlLineup(games);
   const results=games.filter(game=>game.kickoff<=Date.now()).map(game=>{
     const slots=state.slots[game.id];
     if(!slots.away.actual||!slots.home.actual)return '<p class="gap">'+esc(game.bowl)+' awaits earlier playoff results.</p>';
@@ -301,7 +328,7 @@ function admin() {
       '<button type="button" class="secondary" data-final-game="'+esc(game.id)+'">Find CFBD final</button>','Save final score')+'</div>';
   }).join('');
   return '<div class="commissioner-heading">'+heading('Commissioner')+tabs+'</div>'+
-    panel(bracket?'Create playoff matchup':'Schedule bowl games', seasonImport+entry)+
+    panel(bracket?'Create playoff matchup':'Schedule bowl games', seasonImport+recordImport+entry)+
     panel(bracket?'Playoff lineup':'Scheduled game lineup',edits||'Saved games will appear here in kickoff order.')+
     panel('Record results',results||'Results open at kickoff.');
 }
@@ -625,7 +652,7 @@ function showTeamInfo(gameId,side){
   const game=state.games.find(entry=>entry.id===gameId);
   const dialog=main.querySelector('#bracket-team-info');
   if(!game||!dialog)return;
-  const info=[['Rank',game[side+'_rank']],['Overall record',game[side+'_record']],
+  const info=[['Playoff seed',game[side+'_seed']],['CFP rank',game[side+'_rank']],['Overall record',game[side+'_record']],
     ['Conference',game[side+'_conference']],['Conference record',game[side+'_conference_record']]]
     .filter(([,value])=>value);
   dialog.querySelector('.team-dialog-body').innerHTML='<h2 id="team-dialog-title">'+esc(game[side])+'</h2>'+
@@ -743,11 +770,18 @@ async function mutate(op,body) {
     if (op==='sheet-delete'&&localStorage.getItem('activeSheet')===body.sheet) localStorage.removeItem('activeSheet');
     if (op==='logout') {location.assign('/');return}
     if (['login','register'].includes(op)&&path==='/login') {location.replace('/sheets');return}
-    await refresh();
+    await refresh(op==='game-details'||op==='cfbd/bracket-records');
+    if(op==='game-details')document.getElementById('lineup-'+body.game)?.querySelector('summary')?.focus();
+    if(op==='cfbd/bracket-records'){
+      status.textContent=data.count?'Filled missing team details.':'No missing team details matched CFBD records.';
+      return;
+    }
     status.textContent=op==='pick'?'Pick saved.':op==='sheet-delete'?'Sheet deleted.':'Saved.';
     setTimeout(()=>{if(status.textContent.endsWith('aved.'))status.textContent=''},2500);
   } catch (error) {
     status.textContent=error.message;
+    const editStatus=op==='game-details'&&document.getElementById('lineup-'+body.game)?.querySelector('[data-edit-status]');
+    if(editStatus)editStatus.textContent=error.message;
     const dialogStatus=main.querySelector('dialog[open] [data-dialog-status]');
     if(dialogStatus)dialogStatus.textContent=error.message;
   } finally {
@@ -762,12 +796,10 @@ document.addEventListener('submit',event=>{
   if(form.dataset.op==='game'){saveDrafts();return}
   const data=Object.fromEntries(new FormData(form));
   const op=form.dataset.op;
-  if(op==='game'){
-    data.kickoff=new Date(data.kickoff).getTime();
-    data.championship=data.championship==='on';
-  }
-  for(const name of ['total','spread']){
-    if(name in data)data[name]=data[name]===''?null:Number(data[name]);
+  if(op==='game-details'){
+    form.querySelector('[data-edit-status]').textContent='';
+    mutate(op,gameFormData(form));
+    return;
   }
   if(op==='result'){
     data.away=data.away===''?null:Number(data.away);
@@ -826,6 +858,8 @@ document.addEventListener('click',event=>{
   if(button.dataset.action==='save-cfp'&&cfpPreview)mutate('cfbd/bracket',cfpPreview);
   if(button.dataset.cfbdIndex!==undefined)selectCfbdGame(Number(button.dataset.cfbdIndex));
   if(button.dataset.action==='apply-cfbd-lines')applyCfbdLines(button);
+  if(button.dataset.action==='fetch-game-odds')fetchGameOdds(button);
+  if(button.dataset.action==='bracket-records')mutate('cfbd/bracket-records',{year:document.querySelector('#cfbd-year').value});
   if(button.dataset.finalGame)prefillFinal(button);
   if(button.dataset.action==='add-draft') addDraft(false);
   if(button.dataset.action==='duplicate-draft') addDraft(true);
@@ -868,7 +902,9 @@ function syncDraft(form){
     fields.hidden=!active;
     for(const input of fields.querySelectorAll('input, select')){
       input.disabled=!active;
-      input.required=active;
+      input.required=active&&!form.hasAttribute('data-scoring-locked');
+      if(input.tagName==='SELECT')input.disabled||=form.hasAttribute('data-scoring-locked');
+      else input.readOnly=form.hasAttribute('data-scoring-locked');
     }
   }
 }
@@ -906,6 +942,19 @@ function kickoffTimestamp(data){
   }
   return instant;
 }
+function gameFormData(form){
+  const data=Object.fromEntries(new FormData(form));
+  const game=data.game?state.games.find(game=>game.id===data.game):null;
+  const stored=easternKickoff(game?.kickoff);
+  data.section=path==='/admin/bracket'?playoffSection:form.querySelector('[name="section"]:checked')?.value;
+  data.kickoff=game&&(!data.timeZone||(data.timeZone==='America/New_York'&&data.gameDate===stored.date&&data.gameTime===stored.time))
+    ?game.kickoff:kickoffTimestamp(data);
+  data.championship=data.championship==='on';
+  data.total=data.section===sections[1]?(data.total===''?null:Number(data.total)):null;
+  data.spread=data.section===sections[2]?(form.hasAttribute('data-scoring-locked')?game.home_spread:
+    (data.favorite==='home'?-1:1)*Number(data.spreadPoints)):null;
+  return data;
+}
 async function saveDrafts(){
   if(busy)return;
   const forms=[...document.querySelectorAll('#game-drafts form')];
@@ -923,12 +972,7 @@ async function saveDrafts(){
   let completed=0;
   try{
     for(const form of forms){
-      const data=Object.fromEntries(new FormData(form));
-      data.kickoff=kickoffTimestamp(data);
-      data.championship=data.championship==='on';
-      if(path==='/admin/bracket')data.section='College Football Playoffs';
-      data.total=data.section==='Over/Under'?Number(data.total):null;
-      data.spread=data.section==='Spreads'?(data.favorite==='home'?-1:1)*Number(data.spreadPoints):null;
+      const data=gameFormData(form);
       const response=await fetch('/api/game',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
       const result=await response.json();
       if(!response.ok)throw Error('Game '+(completed+1)+': '+(result.error||'Could not save.'));
@@ -1017,19 +1061,71 @@ async function selectCfbdGame(index){
     output.textContent='Game filled. Choose a line provider in the draft.';
   }catch(error){if(revision===linesRevision)output.textContent='Game filled. '+error.message}
 }
-function applyCfbdLines(event){
-  const draft=event?.closest('form');
-  if(!draft)return;
+const signedOdds=value=>value>0?'+'+value:String(value);
+function sameSavedMatchup(form){
+  const data=gameFormData(form);
+  const game=state.games.find(game=>game.id===data.game);
+  return game&&data.away.trim()===game.away&&data.home.trim()===game.home&&data.kickoff===game.kickoff;
+}
+async function fetchGameOdds(button){
+  const form=button.closest('form');
+  const output=form.querySelector('[data-odds-status]');
+  const options=form.querySelector('[data-odds-options]');
+  options.replaceChildren();
+  if(!sameSavedMatchup(form)){
+    output.textContent='Save changes to the teams or kickoff before fetching their odds.';
+    return;
+  }
+  button.disabled=true;
+  output.textContent='Looking up odds…';
+  try{
+    const {lines}=await cfbdRequest('game-odds?game='+encodeURIComponent(form.elements.game.value));
+    if(!lines.length){
+      output.textContent='CFBD returned no odds for a unique matchup at this kickoff. You can enter a line manually.';
+      return;
+    }
+    draftLines.set(form,lines);
+    const team=side=>form.elements.namedItem(side).value;
+    const describe=line=>[
+      line.spread===0?'Pick’em':line.spread!=null?(line.spread<0?team('home'):team('away'))+' −'+Math.abs(line.spread):'',
+      line.overUnder!=null?'Total '+line.overUnder:'',
+      ...['away','home'].map(side=>line[side+'Moneyline']==null?'':team(side)+' '+signedOdds(line[side+'Moneyline']))
+    ].filter(Boolean).join(' · ');
+    options.innerHTML='<label>Odds provider<select name="cfbdProvider">'+lines.map((line,index)=>
+      '<option value="'+index+'">'+esc(line.provider+' · '+describe(line))+'</option>').join('')+
+      '</select></label><button type="button" data-action="apply-cfbd-lines">Apply odds to game</button>';
+    output.textContent='Choose a provider, then apply its odds to the selected section.';
+  }catch(error){output.textContent=error.message}
+  finally{button.disabled=false}
+}
+function applyCfbdLines(button){
+  const draft=button.closest('form');
   const lines=draftLines.get(draft)?.[Number(draft.elements.namedItem('cfbdProvider').value)];
   if(!lines)return;
-  if(lines.spread!=null){
-    draft.elements.namedItem('spreadPoints').value=Math.abs(lines.spread);
-    draft.elements.namedItem('favorite').value=lines.spread<=0?'home':'away';
+  const editing=draft.dataset.op==='game-details';
+  const output=editing?draft.querySelector('[data-odds-status]'):status;
+  if(editing&&!sameSavedMatchup(draft)){
+    output.textContent='Save changes to the teams or kickoff before applying odds.';
+    return;
   }
-  for(const [field,key] of [['total','overUnder'],['awayMoneyline','awayMoneyline'],['homeMoneyline','homeMoneyline']]){
-    if(lines[key]!=null)draft.elements.namedItem(field).value=lines[key]>0&&key.endsWith('Moneyline')?'+'+lines[key]:lines[key];
+  const section=draft.querySelector('[name="section"]:checked')?.value;
+  const values={
+    spreadPoints:lines.spread==null?null:Math.abs(lines.spread),
+    total:lines.overUnder,
+    awayMoneyline:lines.awayMoneyline==null?null:signedOdds(lines.awayMoneyline),
+    homeMoneyline:lines.homeMoneyline==null?null:signedOdds(lines.homeMoneyline)
+  };
+  const fields=editing?(
+    section===sections[2]?['spreadPoints']:section===sections[1]?['total']:['awayMoneyline','homeMoneyline']
+  ):Object.keys(values);
+  const available=fields.filter(field=>values[field]!=null);
+  if(!available.length){
+    output.textContent='This provider has no odds for the selected section.';
+    return;
   }
-  status.textContent='Lines filled. Review the values before saving.';
+  for(const field of available)draft.elements.namedItem(field).value=values[field];
+  if(available.includes('spreadPoints'))draft.elements.namedItem('favorite').value=lines.spread<=0?'home':'away';
+  output.textContent='Odds filled. Review the values, then save your changes.';
 }
 async function prefillFinal(button){
   const form=button.closest('form');
@@ -1051,17 +1147,15 @@ function fillGame(game){
     const input=form.elements.namedItem(field);
     if(input){input.value=value??'';input.dispatchEvent(new Event('input',{bubbles:true}));}
   }
-  const pieces=game.kickoff?new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',
-    month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(game.kickoff)):[];
-  const part=type=>pieces.find(piece=>piece.type===type)?.value;
-  form.elements.namedItem('gameDate').value=part('year')+'-'+part('month')+'-'+part('day');
-  form.elements.namedItem('gameTime').value=part('hour')+':'+part('minute');
+  const kickoff=easternKickoff(game.kickoff);
+  form.elements.namedItem('gameDate').value=kickoff.date;
+  form.elements.namedItem('gameTime').value=kickoff.time;
   form.elements.namedItem('timeZone').value='America/New_York';
   form.scrollIntoView({behavior:'smooth'});
   return form;
 }
 if(path==='/admin'||path==='/admin/bracket'){
-  const observer=new MutationObserver(()=>document.querySelectorAll('#game-drafts form').forEach(syncDraft));
+  const observer=new MutationObserver(()=>main.querySelectorAll('.draft-form').forEach(syncDraft));
   observer.observe(main,{childList:true,subtree:true});
 }
 document.querySelector('footer').innerHTML+=' · <a href="/admin">Commissioner</a>';

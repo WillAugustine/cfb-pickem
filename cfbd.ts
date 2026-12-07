@@ -19,6 +19,37 @@ function seasonForDay(day:string){
   return Number(day.slice(0,4))-(Number(day.slice(5,7))<=2?1:0);
 }
 
+function recordText(line?:RecordLine){
+  return line&&Number.isInteger(line.wins)&&Number.isInteger(line.losses)
+    ? [line.wins,line.losses,...(line.ties?[line.ties]:[])].join('-'):'';
+}
+
+function recordsBySchool(rows:unknown){
+  return new Map<string,TeamRecord>((Array.isArray(rows)?rows:[])
+    .filter(row=>typeof row?.team==='string'&&schoolKey(row.team))
+    .map(row=>[schoolKey(row.team),row]));
+}
+
+function cfbdOdds(rows:unknown,game:{away:string,home:string,kickoff:number}){
+  const away=schoolKey(game.away),home=schoolKey(game.home);
+  const matches=(Array.isArray(rows)?rows:[]).filter(row=>{
+    const names=[schoolKey(row.awayTeam||''),schoolKey(row.homeTeam||'')];
+    return names.includes(away)&&names.includes(home)&&Math.abs(Date.parse(row.startDate)-game.kickoff)<=12*3600000;
+  });
+  if(matches.length!==1)return [];
+  const match=matches[0],reversed=schoolKey(match.homeTeam)===away;
+  return (Array.isArray(match.lines)?match.lines:[]).map((line:any)=>{
+    const spread=validLine(line.spread)?line.spread:null;
+    return {
+      provider:clean(line.provider,120)||'CFBD',
+      spread:reversed&&spread!=null?-spread:spread,
+      overUnder:validLine(line.overUnder)&&line.overUnder>0?line.overUnder:null,
+      awayMoneyline:moneylineValue(reversed?line.homeMoneyline:line.awayMoneyline),
+      homeMoneyline:moneylineValue(reversed?line.awayMoneyline:line.homeMoneyline)
+    };
+  }).filter((line:any)=>[line.spread,line.overUnder,line.awayMoneyline,line.homeMoneyline].some(value=>value!=null));
+}
+
 function cfbdBracket(data:any){
   const rounds=Array.isArray(data?.rounds)?data.rounds:[];
   const ranks=new Map((data?.participants||[]).map((entry:any)=>[entry.team?.id,entry.committeeRank]));
