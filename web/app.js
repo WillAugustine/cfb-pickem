@@ -805,7 +805,10 @@ document.addEventListener('submit',event=>{
     data.away=data.away===''?null:Number(data.away);
     data.home=data.home===''?null:Number(data.home);
   }
-  if(op==='tiebreaker')data.sheet=state.sheet?.id;
+  if(op==='tiebreaker'){
+    data.sheet=state.sheet?.id;
+    data.total=form.elements.namedItem('total').valueAsNumber;
+  }
   if(op==='sheet-payment')data.sheet=state.sheet?.id;
   mutate(form.dataset.op,data);
 });
