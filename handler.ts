@@ -346,6 +346,11 @@ export default {async fetch(request:Request,env:Env){
       [,saved]=await env.DB.batch([clear,save]);
     }else saved=await save.run();
     if(!saved.meta.changes)fail('This game is locked or the sheet is unavailable.',409);
+    if(game.section===playoffSection){
+      const {results:bracketPicks}=await query(`SELECT p.game,p.side,p.team FROM sheet_picks p
+        JOIN games g ON g.id=p.game WHERE p.sheet=? AND g.section=?`,sheetId,playoffSection).all();
+      return json({ok:true,bracketPicks});
+    }
     return json({ok:true})
   }
   if(path==='/api/tiebreaker'){

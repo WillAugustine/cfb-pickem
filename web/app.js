@@ -1,5 +1,6 @@
 const main = document.querySelector('#main');
 const status = document.querySelector('#status');
+const pickStatus = document.querySelector('#pick-save-status');
 const path = location.pathname;
 const printRoute=path==='/sheets/print';
 const printParams=printRoute?new URLSearchParams(location.search):null;
@@ -20,13 +21,19 @@ const field = (label, name, type='text', attributes='') =>
   '<label>'+label+'<input name="'+name+'" type="'+type+'" required '+attributes+'></label>';
 let state, registering = false, busy = false;
 let sheetLockTimer;
+const pickQueue=[];
+let savingPicks=false,pickStatusTimer,pickRefresh;
 const sheetsLocked=()=>state.sheetDeadline!=null&&Date.now()>=state.sheetDeadline;
+
+async function loadState(sheetId,signal){
+  const response=await fetch('/api/state?sheet='+encodeURIComponent(sheetId)+(printParams?.has('all')?'&print=all':''),{signal});
+  if(!response.ok)throw Error('Could not load the bowl board. Refresh to retry.');
+  return response.json();
+}
 
 async function refresh(keepDrafts=false) {
   const id = printParams?.get('sheet') || localStorage.getItem('activeSheet') || '';
-  const response = await fetch('/api/state?sheet='+encodeURIComponent(id)+(printParams?.has('all')?'&print=all':''));
-  if (!response.ok) throw Error('Could not load the bowl board. Refresh to retry.');
-  state = await response.json();
+  state=await loadState(id);
   if(path==='/admin/participants'&&state.user?.admin){
     const response=await fetch('/api/participants');
     if(!response.ok)throw Error('Could not load participants. Refresh to retry.');
@@ -441,7 +448,7 @@ function sheetsPage(){
     content+'<p class="pick-warning" data-dialog-status role="alert"></p></dialog>';
   const title=sheet?esc(sheet.name):'My pick sheets';
   const print='<div class="tools noprint"><a class="button secondary" target="_blank" rel="noopener" href="/sheets/print">Print blank sheet</a>'+
-    (sheet?'<a class="button secondary" target="_blank" rel="noopener" href="/sheets/print?sheet='+encodeURIComponent(sheet.id)+'">Print saved sheet</a>':'')+'</div>';
+    (sheet?'<a class="button secondary" target="_blank" rel="noopener" data-print-saved href="/sheets/print?sheet='+encodeURIComponent(sheet.id)+'">Print saved sheet</a>':'')+'</div>';
   const banner='<div class="sheet-deadline noprint" role="status"><strong>'+
     (sheetDeadline==null?'Sheet deadline pending':locked?'All sheets locked at '+esc(eastern.format(sheetDeadline)):
       'All sheets lock at '+esc(eastern.format(sheetDeadline)))+'</strong><p>'+
@@ -465,7 +472,7 @@ function sheetsPage(){
     '<div class="saved-sheet-details printonly"><h1>'+title+'</h1><p>Sheet owner: '+esc(user.name)+'</p></div>'+
     '<div class="blank-sheet-details printonly"><h1>Blank pick sheet</h1><p>Sheet name: ____________________ &nbsp; Sheet owner: ____________________</p></div>'+
     panel('Bowl picks',schedule(Boolean(sheet)&&!locked,true))+
-    playoffBracket(Boolean(sheet)&&!locked)+tiebreaker(sheet)+
+    '<div id="sheet-playoff">'+playoffBracket(Boolean(sheet)&&!locked)+'</div>'+tiebreaker(sheet)+
     '<dialog id="bracket-team-info"><div class="team-dialog-body"></div><form method="dialog"><button>Close</button></form></dialog>';
 }
 
@@ -776,7 +783,7 @@ async function mutate(op,body) {
       status.textContent=data.count?'Filled missing team details.':'No missing team details matched CFBD records.';
       return;
     }
-    status.textContent=op==='pick'?'Pick saved.':op==='sheet-delete'?'Sheet deleted.':'Saved.';
+    status.textContent=op==='sheet-delete'?'Sheet deleted.':'Saved.';
     setTimeout(()=>{if(status.textContent.endsWith('aved.'))status.textContent=''},2500);
   } catch (error) {
     status.textContent=error.message;
@@ -786,6 +793,140 @@ async function mutate(op,body) {
     if(dialogStatus)dialogStatus.textContent=error.message;
   } finally {
     busy=false;
+  }
+}
+
+function showPickStatus(kind,message){
+  clearTimeout(pickStatusTimer);
+  pickStatus.dataset.kind=kind;
+  pickStatus.textContent=message;
+  if(kind==='saved')pickStatusTimer=setTimeout(()=>{pickStatus.textContent=''},4500);
+}
+
+function paintPick(pick){
+  const sameGroup=entry=>entry.game===pick.game&&(entry.kind==='total')===(pick.kind==='total');
+  const pending=pickQueue.findLast(sameGroup);
+  const saved=(pick.kind==='total'?state.totals:state.picks).find(entry=>entry.game===pick.game);
+  const selection=pending||saved;
+  for(const button of main.querySelectorAll('button[data-game="'+CSS.escape(pick.game)+'"]')){
+    if(!sameGroup(button.dataset))continue;
+    const selected=!!selection&&(selection.team&&button.closest('.bracket-team')?
+      selection.team===button.dataset.team:selection.side===button.dataset.side);
+    button.setAttribute('aria-pressed',String(selected));
+    button.classList.toggle('chosen',selected);
+    button.classList.toggle('secondary',!selected);
+  }
+}
+
+function renderSavedBracket(){
+  const target=main.querySelector('#sheet-playoff');
+  if(!target)return;
+  const scroll=target.querySelector('.bracket-scroll')?.scrollLeft||0;
+  const focused=document.activeElement.closest('button[data-game]')?.dataset;
+  target.innerHTML=playoffBracket(Boolean(state.sheet)&&!sheetsLocked());
+  positionBracket();
+  const bracket=target.querySelector('.bracket-scroll');
+  if(bracket)bracket.scrollLeft=scroll;
+  if(focused)focusPick(focused,target);
+}
+
+function focusPick(pick,root=main){
+  [...root.querySelectorAll('button[data-game="'+CSS.escape(pick.game)+'"]')]
+    .find(button=>button.dataset.side===pick.side&&button.dataset.kind===pick.kind&&button.dataset.team===pick.team)
+    ?.focus({preventScroll:true});
+}
+
+function queuePick(button){
+  if(busy&&!savingPicks)return;
+  const {game,side,team,kind}=button.dataset;
+  if(!state.sheet)return;
+  const pick={game,side,team,kind,sheet:state.sheet.id};
+  if(button.getAttribute('aria-pressed')==='true')return;
+  pickQueue.push(pick);
+  pickRefresh?.abort();
+  paintPick(pick);
+  showPickStatus('saving',pickQueue.length===1?'Saving pick…':'Saving '+pickQueue.length+' picks…');
+  if(!savingPicks)savePickQueue();
+}
+
+async function savePickQueue(){
+  savingPicks=busy=true;
+  let saved=0,error='';
+  try{
+    do{
+      while(pickQueue.length){
+        const pick=pickQueue[0];
+        try{
+          const response=await fetch('/api/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(pick)});
+          const data=await response.json();
+          if(!response.ok)throw Error(data.error||'Try selecting it again.');
+          if(data.bracketPicks){
+            const bracketIds=new Set(state.games.filter(game=>game.section===playoffSection).map(game=>game.id));
+            state.picks=state.picks.filter(entry=>!bracketIds.has(entry.game)).concat(data.bracketPicks);
+            renderSavedBracket();
+          }else{
+            const key=pick.kind==='total'?'totals':'picks';
+            state[key]=state[key].filter(entry=>entry.game!==pick.game).concat({game:pick.game,side:pick.side});
+          }
+          saved++;
+        }catch(failure){
+          const game=state.games.find(game=>game.id===pick.game);
+          error='Pick could not be confirmed'+(game?' for '+game.bowl:'')+'. '+failure.message;
+        }
+        pickQueue.shift();
+        paintPick(pick);
+        for(const pending of pickQueue)paintPick(pending);
+        if(pickQueue.length)showPickStatus('saving','Saving '+pickQueue.length+(pickQueue.length===1?' pick…':' picks…'));
+      }
+      showPickStatus(error?'error':'saved',error||(saved===1?'✓ Pick saved':'✓ '+saved+' picks saved'));
+      // Refresh counts and reconcile server state once the queued writes finish.
+      pickRefresh=new AbortController();
+      try{await refreshAfterPicks(pickRefresh.signal)}
+      catch{if(!error&&!pickQueue.length)showPickStatus('saved','✓ Picks saved. Sheet counts will update on reload.')}
+      finally{pickRefresh=null}
+      for(const pending of pickQueue)paintPick(pending);
+    }while(pickQueue.length);
+  }finally{savingPicks=busy=false}
+}
+
+async function refreshAfterPicks(signal){
+  const activeSheet=state.sheet?.id;
+  const next=await loadState(activeSheet||'',signal);
+  signal.throwIfAborted();
+  const active=document.activeElement;
+  const focused=active.closest('button[data-game]')?.dataset;
+  const guess=main.querySelector('form[data-op="tiebreaker"] [name="total"]');
+  const draft=guess?.value;
+  const dialog=main.querySelector('dialog[open]');
+  state=next;
+  // An open dialog contains independent input. Keep it mounted through a pick refresh.
+  if(dialog){dialog.close();dialog.remove()}
+  render();
+  if(dialog){
+    const replacement=document.getElementById(dialog.id);
+    if(replacement){replacement.replaceWith(dialog);dialog.showModal()}
+  }
+  if(next.sheet?.id!==activeSheet)return;
+  if(guess&&draft!==guess.defaultValue){
+    const current=main.querySelector('form[data-op="tiebreaker"] [name="total"]');
+    if(current){
+      current.value=draft;
+      if(active===guess)current.focus({preventScroll:true});
+    }
+  }
+  if(focused)focusPick(focused);
+}
+
+async function printFresh(button){
+  button.disabled=true;
+  status.textContent='Preparing current pick sheet…';
+  try{
+    await refresh();
+    status.textContent='';
+    if(main.querySelector('[data-action="print-paper"]'))window.print();
+  }catch(error){
+    status.textContent='Unable to load the latest printable sheet. Please try again.';
+    button.disabled=false;
   }
 }
 
@@ -826,6 +967,12 @@ document.addEventListener('input',event=>{
   if(event.target.name==='away'||event.target.name==='home')syncTeamNames(event.target.form);
 });
 document.addEventListener('click',event=>{
+  const printLink=event.target.closest('[data-print-saved]');
+  if(printLink&&pickQueue.length){
+    event.preventDefault();
+    showPickStatus('saving','Wait for picks to finish saving before opening the printable sheet.');
+    return;
+  }
   const button=event.target.closest('button');
   if(!button) return;
   if(button.dataset.paymentSheet)
@@ -853,8 +1000,7 @@ document.addEventListener('click',event=>{
   if(button.dataset.action==='open-sheet-payment')main.querySelector('#sheet-payment-dialog')?.showModal();
   if(button.dataset.action==='close-sheet-dialog')button.closest('dialog').close();
   if(button.dataset.infoGame)showTeamInfo(button.dataset.infoGame,button.dataset.infoSide);
-  if(button.dataset.game) mutate('pick',{game:button.dataset.game,side:button.dataset.side,team:button.dataset.team,
-    kind:button.dataset.kind,sheet:state.sheet?.id});
+  if(button.dataset.game)queuePick(button);
   if(button.dataset.action==='auth'){registering=!registering;render()}
   if(button.dataset.action==='logout') mutate('logout',{});
   if(['preview-cfp','sample-cfp','find-cfbd'].includes(button.dataset.action))showCfbd(button.dataset.action);
@@ -878,7 +1024,7 @@ document.addEventListener('click',event=>{
     }
     numberDrafts();
   }
-  if(button.dataset.action==='print-paper')window.print();
+  if(button.dataset.action==='print-paper')printFresh(button);
 });
 function syncTeamNames(form){
   for(const [side,fallback] of [['away','Away'],['home','Home']]){

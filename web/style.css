@@ -137,6 +137,16 @@ form button { justify-self: start }
 .auth { max-width: 29rem }
 .gap { margin-top: 1rem }
 footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 0 2rem; color: var(--muted) }
+#pick-save-status {
+  position: fixed; z-index: 5; inset-inline: 0; bottom: calc(1.25rem + env(safe-area-inset-bottom));
+  width: fit-content; max-width: min(36rem, calc(100% - 2rem)); margin: 0 auto; pointer-events: none;
+}
+#pick-save-status:not(:empty) {
+  background: var(--pine); color: white; padding: .8rem 1.25rem; border-radius: 6px;
+  box-shadow: 0 3px 14px #192c2640; font-size: 1.05rem; font-weight: 700; text-align: center;
+}
+#pick-save-status[data-kind="saving"]:not(:empty) { background: #fff1cc; color: #432d0c; }
+#pick-save-status[data-kind="error"]:not(:empty) { background: #842c23; }
 #status:not(:empty) { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); background: var(--ink); color: white; padding: .7rem 1rem; border-radius: 4px }
 .printonly { display: none }
 @media (max-width: 700px) {
