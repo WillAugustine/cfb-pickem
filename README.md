@@ -2,6 +2,8 @@
 
 A college football bowl pick'em site for a single league. An account can create multiple named sheets. The first scheduled kickoff locks all sheets, including bowl picks, playoff picks, and championship tiebreakers. Money Line and CFP winners are worth 2 points. Over/Under games award 2 points for the winner and 1 point for the total. Spreads award 2 points for picking the side that covers. A total or spread that lands exactly on the line earns zero points. Possible points remaining counts saved picks that can still score.
 
+Before sheets lock, standings show the running pot, number of people with a sheet, and the release time. Use **Compare sheets** on My Sheets to compare your own picks. After the lock, use **Compare against my sheet** on a standings row or select multiple sheets to view picks side by side. The comparison can show only rows where picks differ.
+
 After the CFP final, sheets tied on points are ranked by how close their guess is to the combined score of both teams. A sheet with a guess ranks ahead of an equally scored sheet without one. Equal differences share a rank. Previously saved two-score guesses are added together automatically.
 
 ## Run locally
