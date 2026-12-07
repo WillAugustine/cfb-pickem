@@ -9,17 +9,20 @@ const clean=(value:unknown,max=80)=>typeof value==='string' && value.trim().leng
 type RecordLine={wins:number,losses:number,ties:number};
 type TeamRecord={team:string,conference:string,classification:string,total:RecordLine,conferenceGames:RecordLine};
 const schoolKey=(name:string)=>name.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const bowlSections=['Money Line','Over/Under','Spreads'];
+function moneylineValue(value:unknown){
+  return (typeof value==='number'||typeof value==='string')&&/^[+-]?\d+$/.test(String(value))&&
+    Number.isSafeInteger(Number(value))&&Math.abs(Number(value))>=100?Number(value):null;
+}
 function importTeam(team:any, records:TeamRecord[]){
   const fullName=clean(team?.name);
   const school=clean(team?.school)||clean(team?.location);
   const name=schoolKey(school||fullName);
   const record=records.find(entry=>schoolKey(entry.team)===name)||
     records.find(entry=>name.startsWith(schoolKey(entry.team)+' '));
-  const format=(line?:RecordLine)=>line&&Number.isInteger(line.wins)&&Number.isInteger(line.losses)
-    ? [line.wins,line.losses,...(line.ties?[line.ties]:[])].join('-'):'';
   return {name:record?.team||school||(fullName.endsWith(' '+clean(team?.mascot))?
     fullName.slice(0,-clean(team.mascot).length-1):fullName),
-    conference:record?.conference||'',record:format(record?.total),conferenceRecord:format(record?.conferenceGames)};
+    conference:record?.conference||'',record:recordText(record?.total),conferenceRecord:recordText(record?.conferenceGames)};
 }
 async function hash(password:string,salt:string){
   const enc=new TextEncoder();
@@ -67,6 +70,15 @@ export default {async fetch(request:Request,env:Env){
       if(!/^\d{1,15}$/.test(id))fail('Select a CFBD game.');
       const rows=await cfbdGet(key,'/lines?gameId='+id);
       return json({lines:Array.isArray(rows)?rows.find(row=>String(row.id)===id)?.lines||[]:[]});
+    }
+    if(path==='/api/cfbd/game-odds'){
+      const game=await query('SELECT away,home,kickoff FROM games WHERE id=? AND section<>?',
+        clean(url.searchParams.get('game')),playoffSection).first();
+      if(!game)fail('Choose a saved bowl game.',404);
+      const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(game.kickoff);
+      const season=seasonForDay(day);
+      const rows=await cfbdGet(key,'/lines?year='+season+'&seasonType=postseason');
+      return json({lines:cfbdOdds(rows,game)});
     }
     if(path==='/api/cfbd/games'){
       const season=cfbdSeason(url.searchParams.get('year'));
@@ -203,7 +215,10 @@ export default {async fetch(request:Request,env:Env){
       printSheets=sheets.map(entry=>({sheet:entry,picks:allPicks.results.filter(pick=>pick.sheet===entry.id),
         totals:allTotals.results.filter(pick=>pick.sheet===entry.id),guess:allGuesses.results.find(pick=>pick.sheet===entry.id)}));
     }
-    return json({user,sheets,sheet,games,picks,totals,guess,payment,sheetDeadline:deadline?.kickoff??null,
+    const pickedGames=user?.admin?new Set(rows.map(row=>row.game)):null;
+    const gameEdits=pickedGames?Object.fromEntries(games.map(game=>[game.id,
+      game.section!==playoffSection&&game.kickoff>now&&!game.winner&&!pickedGames.has(game.id)])):undefined;
+    return json({user,sheets,sheet,games,gameEdits,picks,totals,guess,payment,sheetDeadline:deadline?.kickoff??null,
       slots:Object.fromEntries(slots),ranks:standings,paidEntries:paid?.count??0,printSheets,now})
   }
   if(request.method!=='POST')return json({error:'Unknown endpoint'},404);
@@ -372,6 +387,29 @@ export default {async fetch(request:Request,env:Env){
     }
     return json({ok:true});
   }
+  if(path==='/api/cfbd/bracket-records'){
+    const season=cfbdSeason(b.year);
+    const bracket=(await query('SELECT * FROM games WHERE section=?',playoffSection).all()).results;
+    const games=bracket.filter(game=>!game.bowl.startsWith('[Test] ')&&
+      seasonForDay(new Date(game.kickoff).toISOString().slice(0,10))===season);
+    if(!games.length)fail('No saved playoff games for that season.',404);
+    const records=recordsBySchool(await cfbdGet(env.CFBD_API_KEY,'/records?year='+season));
+    const changes=games.flatMap(game=>['away','home'].flatMap(side=>{
+      if(game[side+'_source']||!game[side])return [];
+      const record=records.get(schoolKey(game[side]));
+      if(!record)return [];
+      const fields=[['conference',clean(record.conference,120)],['record',recordText(record.total)],
+        ['conference_record',recordText(record.conferenceGames)]]
+        .filter(([key,value])=>value&&!game[side+'_'+key]);
+      if(!fields.length)return [];
+      // Fill blank fields only, including if a manual edit was saved while CFBD was loading.
+      const updates=fields.map(([key])=>`${side}_${key}=COALESCE(NULLIF(${side}_${key},''),?)`);
+      return [query(`UPDATE games SET ${updates.join(',')} WHERE id=? AND ${side}=? AND section=?`,
+        ...fields.map(([,value])=>value),game.id,game[side],playoffSection)];
+    }));
+    const count=changes.length?(await env.DB.batch(changes)).reduce((count,result)=>count+result.meta.changes,0):0;
+    return json({count});
+  }
   if(path==='/api/cfbd/bracket'){
     const season=cfbdSeason(b.year);
     if(b.sample===true&&!env.ENABLE_TEST_BRACKET)fail('Test bracket imports are disabled.',403);
@@ -383,17 +421,25 @@ export default {async fetch(request:Request,env:Env){
     if(await query('SELECT id FROM games WHERE section=? LIMIT 1',playoffSection).first())
       fail('A playoff bracket already exists. Use the existing matchup editor.',409);
     const ids=new Map(ordered.map(game=>[game.id,random()]));
+    const records=b.sample===true?new Map<string,TeamRecord>():
+      recordsBySchool(await cfbdGet(env.CFBD_API_KEY,'/records?year='+season).catch(()=>[]));
     try{
       await env.DB.batch(ordered.map(game=>{
         const [away,home]=game.slots;
+        const awayRecord=away.source?undefined:records.get(schoolKey(away.school));
+        const homeRecord=home.source?undefined:records.get(schoolKey(home.school));
         return query(`INSERT INTO games (id,bowl,away,home,kickoff,section,away_source,home_source,
-          championship,location,away_rank,home_rank,away_conference,home_conference,away_seed,home_seed)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          championship,location,away_rank,home_rank,away_conference,home_conference,away_seed,home_seed,
+          away_record,home_record,away_conference_record,home_conference_record)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           ids.get(game.id),game.bowl,away.source?'':away.school,home.source?'':home.school,game.kickoff,playoffSection,
           away.source?ids.get(away.source):null,home.source?ids.get(home.source):null,Number(game.championship),game.location,
           away.source||away.rank==null?'':String(away.rank),home.source||home.rank==null?'':String(home.rank),
-          away.source?'':away.conference,home.source?'':home.conference,
-          away.source?null:away.seed,home.source?null:home.seed);
+          away.source?'':away.conference||clean(awayRecord?.conference,120),
+          home.source?'':home.conference||clean(homeRecord?.conference,120),
+          away.source?null:away.seed,home.source?null:home.seed,
+          recordText(awayRecord?.total),recordText(homeRecord?.total),
+          recordText(awayRecord?.conferenceGames),recordText(homeRecord?.conferenceGames));
       }));
     }catch{fail('The bracket could not be saved. Check for an existing championship and try again.',409)}
     return json({count:ordered.length});
@@ -407,9 +453,9 @@ export default {async fetch(request:Request,env:Env){
     const odds=['awayMoneyline','homeMoneyline'].map(key=>{
       const value=b[key];
       if(value==null||value==='')return null;
-      if(!/^[+-]?\d+$/.test(String(value))||!Number.isSafeInteger(Number(value))||Math.abs(Number(value))<100)
-        fail('Enter American moneyline odds such as +150 or -175.');
-      return Number(value);
+      const parsed=moneylineValue(value);
+      if(parsed==null)fail('Enter American moneyline odds such as +150 or -175.');
+      return parsed;
     });
     if(detailNames.some((key,index)=>b[key]&&details[index]!==b[key].trim()))fail('Keep game details to 120 characters.');
     if((typeof b.awayFact==='string'&&b.awayFact.trim()&&!awayFact)||(typeof b.homeFact==='string'&&b.homeFact.trim()&&!homeFact))fail('Keep each fact to 400 characters.');
@@ -417,16 +463,39 @@ export default {async fetch(request:Request,env:Env){
     if(section==='Over/Under'&&(!validLine(total)||total<=0))fail('Enter a positive over/under line.');
     if(section==='Spreads'&&!validLine(spread))fail('Enter the signed home-team spread.');
     if(path==='/api/game-details'){
+      const game=await query('SELECT * FROM games WHERE id=?',clean(b.game)).first();
+      if(!game)fail('Game not found.',404);
+      const bracket=game.section===playoffSection;
+      if(section===game.section){
+        for(const [index,side] of ['away','home'].entries()){
+          if(b[side+'Moneyline']===undefined)odds[index]=game[side+'_moneyline'];
+        }
+      }
+      if(section!==game.section&&(bracket||!bowlSections.includes(section)))fail('Choose a bowl game section.');
+      const bowl=b.bowl===undefined?game.bowl:clean(b.bowl);
+      const away=b.away===undefined?game.away:clean(b.away),home=b.home===undefined?game.home:clean(b.home);
+      const kickoff=b.kickoff===undefined?game.kickoff:b.kickoff;
+      const teamsChanged=away!==game.away||home!==game.home;
+      if(!bowl)fail('Enter a bowl name.');
+      if(teamsChanged&&(bracket||!schoolKey(away)||!schoolKey(home)||schoolKey(away)===schoolKey(home)))
+        fail('Enter two different schools for the bowl matchup.');
+      if(kickoff!==game.kickoff&&(bracket||!Number.isSafeInteger(kickoff)||kickoff<=now||kickoff>8640000000000000))
+        fail('Enter a future kickoff for the bowl matchup.');
       const result=await query(`UPDATE games SET section=?,away_fact=?,home_fact=?,total_line=?,home_spread=?,
         location=?,watch_on=?,away_rank=?,home_rank=?,away_conference=?,home_conference=?,
-        away_record=?,home_record=?,away_conference_record=?,home_conference_record=?,away_moneyline=?,home_moneyline=?
-        WHERE id=? AND (section=? AND total_line IS ? AND home_spread IS ? OR
-          kickoff>? AND winner IS NULL AND away_source IS NULL AND home_source IS NULL AND championship=0
+        away_record=?,home_record=?,away_conference_record=?,home_conference_record=?,away_moneyline=?,home_moneyline=?,
+        bowl=?,away=?,home=?,kickoff=?
+        WHERE id=? AND section=? AND kickoff=? AND away=? AND home=? AND
+        (section=? AND total_line IS ? AND home_spread IS ? AND away=? AND home=? AND kickoff=? OR
+          kickoff>? AND winner IS NULL AND section<>? AND away_source IS NULL AND home_source IS NULL AND championship=0
+          AND (kickoff=? OR NOT EXISTS (SELECT 1 FROM (${kickoffs}) WHERE kickoff<=?))
           AND NOT EXISTS (SELECT 1 FROM games next WHERE next.away_source=games.id OR next.home_source=games.id)
           AND NOT EXISTS (SELECT 1 FROM sheet_picks p WHERE p.game=games.id)
           AND NOT EXISTS (SELECT 1 FROM total_picks p WHERE p.game=games.id))`,
-        section,awayFact,homeFact,total,spread,...details,...odds,clean(b.game),section,total,spread,now).run();
-      if(!result.meta.changes)fail('The matchup is unavailable or its scoring settings are locked.',409);
+        section,awayFact,homeFact,total,spread,...details,...odds,bowl,away,home,kickoff,
+        game.id,game.section,game.kickoff,game.away,game.home,section,total,spread,away,home,kickoff,
+        now,playoffSection,kickoff,now).run();
+      if(!result.meta.changes)fail('The game changed or its section, scoring lines, teams, or kickoff are locked. Refresh and try again.',409);
       return json({ok:true});
     }
     const bowl=clean(b.bowl),away=clean(b.away),home=clean(b.home),kickoff=Number(b.kickoff);
