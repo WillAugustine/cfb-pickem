@@ -496,7 +496,7 @@ function playoffBracket(interactive,paper=null, sheetPicks=state.picks){
       const feeder=game[side+'_source'];
       const slot=state.slots[game.id][side];
       const name=feeder?(saved.get(feeder)?.team||slot.actual):game[side];
-      if(!name)return '<div class="bracket-tbd">Winner of '+esc(byId.get(feeder)?.bowl||'previous game')+'</div>';
+      if(!name)return '<div class="bracket-tbd">—</div>';
       const profile=teams.get(name);
       const metadata=profile?.game||game;
       const key=profile?.side||side;
