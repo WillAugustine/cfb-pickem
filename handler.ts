@@ -297,6 +297,13 @@ export default {async fetch(request:Request,env:Env){
     await query('UPDATE users SET admin=1 WHERE id=?',user.id).run();return json({ok:true})
   }
   const sheetOpen=`NOT EXISTS (SELECT 1 FROM (${kickoffs}) WHERE kickoff<=?)`;
+  if(path==='/api/sheet-rename'){
+    if(!name)fail('Enter a sheet name of up to 40 characters.');
+    const id=clean(b.sheet);
+    const result=await query('UPDATE sheets SET name=? WHERE id=? AND uid=?',name,id,user.id).run();
+    if(!result.meta.changes)fail('Sheet not found.',404);
+    return json({sheet:id});
+  }
   if(path==='/api/sheet-delete'){
     const id=clean(b.sheet);
     const owned=await query('SELECT id FROM sheets WHERE id=? AND uid=?',id,user.id).first();

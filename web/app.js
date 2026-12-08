@@ -563,7 +563,9 @@ function sheetsPage(){
     '<div class="row"><h2 id="'+id+'-title">'+title+'</h2><button type="button" class="quiet" data-action="close-sheet-dialog">Close</button></div>'+
     content+'<p class="pick-warning" data-dialog-status role="alert"></p></dialog>';
   const title=sheet?esc(sheet.name):'My pick sheets';
-  const actions='<div class="tools noprint"><a class="button secondary" target="_blank" rel="noopener" href="/sheets/print">Print blank sheet</a>'+
+  const actions='<div class="tools noprint">'+
+    (sheet?'<button type="button" class="secondary" data-action="open-rename-sheet">Rename sheet</button>':'')+
+    '<a class="button secondary" target="_blank" rel="noopener" href="/sheets/print">Print blank sheet</a>'+
     (sheet?'<a class="button secondary" target="_blank" rel="noopener" data-print-saved href="/sheets/print?sheet='+encodeURIComponent(sheet.id)+'">Print saved sheet</a>'+
       '<a class="button secondary" data-compare-link href="/sheets/compare?sheet='+encodeURIComponent(sheet.id)+'">Compare sheets</a>':'')+'</div>';
   const banner='<div class="sheet-deadline noprint" role="status"><strong>'+
@@ -586,7 +588,9 @@ function sheetsPage(){
       '<p>Permanently delete <strong data-delete-sheet-name></strong> and its saved picks? This sheet will be removed from contention for the pot.</p>'+
       '<div class="tools"><button type="button" class="secondary" data-action="close-sheet-dialog" autofocus>Cancel</button>'+
       '<button type="submit" class="sheet-delete-confirm">Delete sheet</button></div></form>'):'')+
-    (sheet?dialog('sheet-payment-dialog','Payment for '+esc(sheet.name),payment):'')+
+    (sheet?dialog('sheet-rename-dialog','Rename sheet',form('sheet-rename',
+      field('Sheet name','name','text','maxlength="40" autofocus value="'+esc(sheet.name)+'"'),'Save name'))+
+      dialog('sheet-payment-dialog','Payment for '+esc(sheet.name),payment):'')+
     '<div class="saved-sheet-details printonly"><h1>'+title+'</h1><p>Sheet owner: '+esc(user.name)+'</p></div>'+
     '<div class="blank-sheet-details printonly"><h1>Blank pick sheet</h1><p>Sheet name: ____________________ &nbsp; Sheet owner: ____________________</p></div>'+
     panel('Bowl picks',schedule(Boolean(sheet)&&!locked,true))+
@@ -932,7 +936,8 @@ async function mutate(op,body) {
         (data.count?' Missing team records were filled in.':'')+(data.partial?' One CFBD feed was unavailable.':'');
       return;
     }
-    status.textContent=op==='sheet-delete'?'Sheet deleted.':'Saved.';
+    if(op==='sheet-rename')main.querySelector('[data-action="open-rename-sheet"]')?.focus({preventScroll:true});
+    status.textContent=op==='sheet-delete'?'Sheet deleted.':op==='sheet-rename'?'Sheet name saved.':'Saved.';
     setTimeout(()=>{if(status.textContent.endsWith('aved.'))status.textContent=''},2500);
   } catch (error) {
     status.textContent=error.message;
@@ -1122,7 +1127,7 @@ document.addEventListener('submit',event=>{
     data.sheet=state.sheet?.id;
     data.total=form.elements.namedItem('total').valueAsNumber;
   }
-  if(op==='sheet-payment')data.sheet=state.sheet?.id;
+  if(op==='sheet-payment'||op==='sheet-rename')data.sheet=state.sheet?.id;
   mutate(form.dataset.op,data);
 });
 document.addEventListener('change',event=>{
@@ -1178,6 +1183,13 @@ document.addEventListener('click',event=>{
       dialog.querySelector('[data-dialog-status]').textContent='';
       dialog.showModal();
     }
+  }
+  if(button.dataset.action==='open-rename-sheet'&&!busy){
+    const dialog=main.querySelector('#sheet-rename-dialog');
+    dialog.querySelector('form').reset();
+    dialog.querySelector('[data-dialog-status]').textContent='';
+    dialog.showModal();
+    dialog.querySelector('[name="name"]').select();
   }
   if(button.dataset.action==='open-sheet-payment')main.querySelector('#sheet-payment-dialog')?.showModal();
   if(button.dataset.action==='close-sheet-dialog')button.closest('dialog').close();
