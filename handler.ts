@@ -345,11 +345,12 @@ export default {async fetch(request:Request,env:Env){
     if(!ownedSheet)fail('Sheet not found.',404);
     if(b.kind==='total'){
       if(!['over','under'].includes(b.side))fail('Choose over or under.');
+      if(!validLine(b.line)||b.line<=0)fail('Refresh the sheet to see the current total before picking.',409);
       const saved=await query(`INSERT INTO total_picks (sheet,game,side)
         SELECT s.id,g.id,? FROM sheets s JOIN games g ON g.id=?
-        WHERE s.id=? AND s.uid=? AND ${sheetOpen} AND g.winner IS NULL AND g.total_line IS NOT NULL
-        ON CONFLICT(sheet,game) DO UPDATE SET side=excluded.side`,b.side,gameId,sheetId,user.id,Date.now()).run();
-      if(!saved.meta.changes)fail('This total is locked or unavailable.',409);
+        WHERE s.id=? AND s.uid=? AND ${sheetOpen} AND g.winner IS NULL AND g.total_line=?
+        ON CONFLICT(sheet,game) DO UPDATE SET side=excluded.side`,b.side,gameId,sheetId,user.id,Date.now(),b.line).run();
+      if(!saved.meta.changes)fail('The total changed or is locked. Review the current line before picking again.',409);
       return json({ok:true});
     }
     const game=await query('SELECT * FROM games WHERE id=?',gameId).first();
@@ -369,12 +370,14 @@ export default {async fetch(request:Request,env:Env){
       }
     }
     if(!['away','home'].includes(side))fail('Choose an eligible team.');
+    const line=validLine(b.line)?b.line:null;
+    if(game.home_spread!==line)fail('The spread changed. Review the current line before picking again.',409);
     const timestamp=Date.now();
     const save=query(`INSERT INTO sheet_picks (sheet,game,side,team)
       SELECT s.id,g.id,?,? FROM sheets s JOIN games g ON g.id=?
-      WHERE s.id=? AND s.uid=? AND ${sheetOpen} AND g.winner IS NULL
+      WHERE s.id=? AND s.uid=? AND ${sheetOpen} AND g.winner IS NULL AND g.home_spread IS ?
       ON CONFLICT(sheet,game) DO UPDATE SET side=excluded.side,team=excluded.team`,
-      side,team,gameId,sheetId,user.id,timestamp);
+      side,team,gameId,sheetId,user.id,timestamp,line);
     let saved;
     if(game.section===playoffSection){
       const clear=query(`WITH RECURSIVE downstream(id) AS (
@@ -539,20 +542,39 @@ export default {async fetch(request:Request,env:Env){
         fail('Enter two different schools for the bowl matchup.');
       if(kickoff!==game.kickoff&&(bracket||!Number.isSafeInteger(kickoff)||kickoff<=now||kickoff>8640000000000000))
         fail('Enter a future kickoff for the bowl matchup.');
-      const result=await query(`UPDATE games SET section=?,away_fact=?,home_fact=?,total_line=?,home_spread=?,
+      const update=`UPDATE games SET section=?,away_fact=?,home_fact=?,total_line=?,home_spread=?,
         location=?,watch_on=?,away_rank=?,home_rank=?,away_conference=?,home_conference=?,
         away_record=?,home_record=?,away_conference_record=?,home_conference_record=?,away_moneyline=?,home_moneyline=?,
-        bowl=?,away=?,home=?,kickoff=?
+        bowl=?,away=?,home=?,kickoff=?`;
+      const values=[section,awayFact,homeFact,total,spread,...details,...odds,bowl,away,home,kickoff];
+      const lineColumn=section==='Over/Under'?'total_line':section==='Spreads'?'home_spread':null;
+      const newLine=section==='Over/Under'?total:spread;
+      if(b.lineCorrection===true&&(section!==game.section||!lineColumn||b.expectedLine!==game[lineColumn]))
+        fail('The saved line changed. Refresh before correcting it.',409);
+      if(section===game.section&&lineColumn&&newLine!==game[lineColumn]){
+        if(b.lineCorrection!==true||teamsChanged||kickoff!==game.kickoff)
+          fail('Confirm the line correction by itself before saving.',409);
+        const table=section==='Over/Under'?'total_picks':'sheet_picks';
+        const eligible=`id=? AND section=? AND ${lineColumn} IS ? AND kickoff=? AND away=? AND home=?
+          AND winner IS NULL AND ${sheetOpen}`;
+        const match=[game.id,game.section,b.expectedLine,game.kickoff,game.away,game.home,Date.now()];
+        const [cleared,updated]=await env.DB.batch([
+          query(`DELETE FROM ${table} WHERE game IN (SELECT id FROM games WHERE ${eligible})`,...match),
+          query(`${update} WHERE ${eligible}`,...values,...match)
+        ]);
+        if(!updated.meta.changes)fail('The saved line changed or sheets have locked. Refresh and try again.',409);
+        return json({ok:true,cleared:cleared.meta.changes});
+      }
+      const result=await query(`${update}
         WHERE id=? AND section=? AND kickoff=? AND away=? AND home=? AND
         (section=? AND total_line IS ? AND home_spread IS ? AND away=? AND home=? AND kickoff=? OR
           kickoff>? AND winner IS NULL AND section<>? AND away_source IS NULL AND home_source IS NULL AND championship=0
-          AND (kickoff=? OR NOT EXISTS (SELECT 1 FROM (${kickoffs}) WHERE kickoff<=?))
+          AND ${sheetOpen}
           AND NOT EXISTS (SELECT 1 FROM games next WHERE next.away_source=games.id OR next.home_source=games.id)
           AND NOT EXISTS (SELECT 1 FROM sheet_picks p WHERE p.game=games.id)
           AND NOT EXISTS (SELECT 1 FROM total_picks p WHERE p.game=games.id))`,
-        section,awayFact,homeFact,total,spread,...details,...odds,bowl,away,home,kickoff,
-        game.id,game.section,game.kickoff,game.away,game.home,section,total,spread,away,home,kickoff,
-        now,playoffSection,kickoff,now).run();
+        ...values,game.id,game.section,game.kickoff,game.away,game.home,section,total,spread,away,home,kickoff,
+        now,playoffSection,Date.now()).run();
       if(!result.meta.changes)fail('The game changed or its section, scoring lines, teams, or kickoff are locked. Refresh and try again.',409);
       return json({ok:true});
     }

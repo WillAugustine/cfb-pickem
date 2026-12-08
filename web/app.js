@@ -350,7 +350,7 @@ function easternKickoff(kickoff){
 }
 function draftForm(game={}, bracket=false) {
   const editing=Boolean(game.id);
-  const scoringLocked=editing&&!state.gameEdits?.[game.id];
+  const scoringLocked=editing&&(!state.gameEdits?.[game.id]||sheetsLocked());
   const kickoffLocked=scoringLocked||(editing&&sheetsLocked());
   const category=bracket?playoffSection:game.section||sections[0];
   const feederGames=state.games.filter(entry=>entry.section===playoffSection&&!entry.championship);
@@ -374,15 +374,18 @@ function draftForm(game={}, bracket=false) {
     '<option value="America/Chicago">Central (CT)</option><option value="America/Denver">Mountain (MT)</option>'+
     '<option value="America/Los_Angeles">Pacific (PT)</option></select></label></div>'+
     '<label>Where to watch<input name="watchOn" maxlength="120" value="'+esc(game.watch_on)+'"></label>';
-  const lockNote=!bracket&&scoringLocked?
-    '<p class="muted">The section, scoring lines, teams, and kickoff lock when a pick is saved or the game kicks off. Moneyline odds are informational.</p>':
-    !bracket&&kickoffLocked?'<p class="muted">Kickoff time is fixed once sheets lock.</p>':'';
+  const lineLocked=editing&&(bracket||sheetsLocked()||game.kickoff<=Date.now()||game.winner);
+  const lockNote=!bracket&&scoringLocked?'<p class="muted">'+(lineLocked?
+    'Scoring lines, teams, and kickoff are locked.':'The section, teams, and kickoff are fixed once a pick is saved.')+'</p>':'';
+  const correctionNote=editing&&!lineLocked&&(category===sections[1]||category===sections[2])?
+    '<p class="muted">Changing the scoring line clears any affected picks for this game. Players can pick again until sheets lock.</p>':'';
   const odds=editing&&!bracket?
     '<div class="import-panel"><button type="button" class="secondary" data-action="fetch-game-odds">Fetch latest CFBD odds</button>'+
     '<div data-odds-options></div><p data-odds-status role="status"></p></div>':'';
-  return '<form data-op="'+(editing?'game-details':'game')+'" class="draft-form"'+(scoringLocked?' data-scoring-locked':'')+'>'+
+  return '<form data-op="'+(editing?'game-details':'game')+'" class="draft-form"'+(scoringLocked?' data-scoring-locked':'')+
+    (lineLocked?' data-line-locked':'')+'>'+
     (editing?gameId(game):'')+header+'<div class="draft-body">'+lockNote+basics+
-    (bracket?'':lineFields(game))+odds+feeders+
+    (bracket?'':lineFields(game))+correctionNote+odds+feeders+
     '<div class="team-fields-grid">'+teamCard('away',game,bracket,scoringLocked)+teamCard('home',game,bracket,scoringLocked)+'</div>'+
     (editing?'<div class="tools"><button type="submit">Save changes</button></div><p data-edit-status role="alert"></p>':'')+'</div></form>';
 }
@@ -916,7 +919,13 @@ async function mutate(op,body) {
     if (op==='logout') {location.assign('/');return}
     if (['login','register'].includes(op)&&path==='/login') {location.replace('/sheets');return}
     await refresh(op==='game-details'||op==='cfbd/bracket-records');
-    if(op==='game-details')document.getElementById('lineup-'+body.game)?.querySelector('summary')?.focus();
+    if(op==='game-details'){
+      document.getElementById('lineup-'+body.game)?.querySelector('summary')?.focus();
+      if(data.cleared!=null){
+        status.textContent='Line saved. '+data.cleared+(data.cleared===1?' affected pick cleared.':' affected picks cleared.');
+        return;
+      }
+    }
     if(op==='cfbd/bracket-records'){
       const detail='Scoring and recent results imported for '+data.teams+(data.teams===1?' team.':' teams.');
       status.textContent=(data.teams?detail:'No completed games matched the saved playoff teams.')+
@@ -980,7 +989,9 @@ function queuePick(button){
   if(busy&&!savingPicks)return;
   const {game,side,team,kind}=button.dataset;
   if(!state.sheet)return;
-  const pick={game,side,team,kind,sheet:state.sheet.id};
+  const matchup=state.games.find(entry=>entry.id===game);
+  const line=kind==='total'?matchup?.total_line:matchup?.home_spread;
+  const pick={game,side,team,kind,line,sheet:state.sheet.id};
   if(button.getAttribute('aria-pressed')==='true')return;
   pickQueue.push(pick);
   pickRefresh?.abort();
@@ -1087,7 +1098,20 @@ document.addEventListener('submit',event=>{
   const op=form.dataset.op;
   if(op==='game-details'){
     form.querySelector('[data-edit-status]').textContent='';
-    mutate(op,gameFormData(form));
+    const edited=gameFormData(form);
+    const game=state.games.find(game=>game.id===edited.game);
+    if(game&&edited.section===game.section){
+      const isTotal=game.section===sections[1];
+      const current=isTotal?game.total_line:game.home_spread;
+      const next=isTotal?edited.total:edited.spread;
+      if((isTotal||game.section===sections[2])&&current!==next){
+        const affected=isTotal?'Over/Under picks for this game. Winner picks will be kept.':'spread picks for this game.';
+        if(!window.confirm('Change '+game.bowl+' line from '+current+' to '+next+'? This clears all '+affected+' Players can pick again until sheets lock.'))return;
+        edited.lineCorrection=true;
+        edited.expectedLine=current;
+      }
+    }
+    mutate(op,edited);
     return;
   }
   if(op==='result'){
@@ -1207,11 +1231,11 @@ function syncDraft(form){
   for(const [fields,active] of [[spread,kind==='Spreads'],[total,kind==='Over/Under']]){
     if(!fields)continue;
     fields.hidden=!active;
+    const lineLocked=form.hasAttribute('data-line-locked');
     for(const input of fields.querySelectorAll('input, select')){
-      input.disabled=!active;
-      input.required=active&&!form.hasAttribute('data-scoring-locked');
-      if(input.tagName==='SELECT')input.disabled||=form.hasAttribute('data-scoring-locked');
-      else input.readOnly=form.hasAttribute('data-scoring-locked');
+      input.disabled=!active||(lineLocked&&input.tagName==='SELECT');
+      input.required=active&&!lineLocked;
+      if(input.tagName==='INPUT')input.readOnly=lineLocked;
     }
   }
 }
@@ -1258,7 +1282,7 @@ function gameFormData(form){
     ?game.kickoff:kickoffTimestamp(data);
   data.championship=data.championship==='on';
   data.total=data.section===sections[1]?(data.total===''?null:Number(data.total)):null;
-  data.spread=data.section===sections[2]?(form.hasAttribute('data-scoring-locked')?game.home_spread:
+  data.spread=data.section===sections[2]?(form.hasAttribute('data-line-locked')?game.home_spread:
     (data.favorite==='home'?-1:1)*Number(data.spreadPoints)):null;
   return data;
 }
@@ -1379,7 +1403,7 @@ async function fetchGameOdds(button){
   const output=form.querySelector('[data-odds-status]');
   const options=form.querySelector('[data-odds-options]');
   const section=form.querySelector('[name="section"]:checked')?.value;
-  const previewOnly=form.hasAttribute('data-scoring-locked')&&section!==sections[0];
+  const previewOnly=form.hasAttribute('data-line-locked')&&section!==sections[0];
   options.replaceChildren();
   if(!sameSavedMatchup(form)){
     output.textContent='Save changes to the teams or kickoff before fetching their odds.';
