@@ -476,6 +476,109 @@ const paymentOptions=[
 ];
 const paymentLabel=method=>paymentOptions.find(([key])=>key===method)?.[1]||'Payment method pending';
 
+function emailUpdatePanel(){
+  return '<section class="panel" id="league-email"><h2>Email update</h2>'+
+    '<button type="button" data-action="generate-update">Generate update</button>'+
+    '<p class="muted gap" role="status" data-email-status></p><div data-email-draft></div></section>';
+}
+
+function emailUpdateText(data){
+  const season=data.season+'–'+String(data.season+1).slice(-2);
+  const subject=(!data.lastSent&&!data.snapshot.length?'Welcome to Bowl Pick’em':'Bowl Pick’em update')+' · '+season;
+  const names=list=>list.slice(0,4).join(', ')+(list.length>4?' and '+(list.length-4)+' more':'');
+  const stat=market=>market.name+' — '+market.correct+'/'+market.picks+' saved picks correct ('+
+    Math.round(100*market.correct/market.picks)+'%).';
+  const {participants,sheets,paid}=data.league;
+  const pot='$'+(paid*entryFee).toLocaleString('en-US');
+  const body=['Hey, everyone!',participants+' '+(participants===1?'person':'people')+', '+sheets+' '+
+    (sheets===1?'sheet':'sheets')+', and '+pot+' in the winner-takes-all pot from paid entries.'];
+  if(!data.released){
+    if(data.deadline)body.push('Make your picks by '+eastern.format(data.deadline)+'. Sheets lock at the first kickoff.');
+    body.push('Each correct team pick is worth 2 points, and each correct Over/Under total is worth 1 point.');
+  }else{
+    if(data.leaders.length)body.push((data.finished?(data.eligible?'Final pot standings: ':'Final standings: '):
+      data.eligible?'Leading the pot: ':'Leading the standings: ')+names(data.leaders.map(entry=>entry.name))+
+      ' with '+data.leaders[0].points+' points.');
+    if(data.changed.length){
+      const results=data.changed.slice(-6).map(game=>game.name+' — '+
+        (game.awayScore==null||game.homeScore==null?(game[game.winner]||'Winner')+' won':
+          game.away+' '+game.awayScore+', '+game.home+' '+game.homeScore));
+      if(data.changed.length>6)results.push('See standings for the other '+(data.changed.length-6)+' results.');
+      body.push((data.lastSent?'New or corrected finals since '+eastern.format(data.lastSent):'Finals so far')+':\n'+results.join('\n'));
+      const highlights=[];
+      if(data.safest)highlights.push('Safest pick: '+stat(data.safest));
+      if(data.upset&&data.upset.correct/data.upset.picks<data.safest.correct/data.safest.picks)
+        highlights.push('Toughest pick: '+stat(data.upset));
+      if(data.topRecent.length)highlights.push('Most points in this update: '+names(data.topRecent)+' earned '+data.best+' points.');
+      if(highlights.length)body.push(highlights.join('\n'));
+    }else if(data.lastSent)body.push('No new finals have been recorded since the last update.');
+  }
+  if(data.next)body.push('Next up: '+data.next.name+' on '+eastern.format(data.next.kickoff)+'.');
+  body.push('Follow the standings at '+location.origin+'/standings and see upcoming games at '+location.origin+'/upcoming.',
+    (data.finished?'Thanks for playing!':'Good luck, and reach out if you have any questions.')+'\nWill');
+  return {subject,body:body.join('\n\n')};
+}
+
+let emailDraft;
+function updateEmailLink(panel){
+  const draft=panel.querySelector('[data-email-draft]');
+  const subject=draft.querySelector('[data-email-subject]').value;
+  const body=draft.querySelector('[data-email-body]').value.replace(/\r?\n/g,'\r\n');
+  const recipients=emailDraft.recipients.map(address=>encodeURIComponent(address)).join(',');
+  const link=draft.querySelector('[data-email-open]');
+  if(link)link.href='mailto:?bcc='+recipients+'&subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
+}
+
+async function generateEmailUpdate(button){
+  const panel=button.closest('#league-email');
+  const status=panel.querySelector('[data-email-status]');
+  button.disabled=true;
+  status.textContent='Generating update…';
+  try{
+    const [response,accounts]=await Promise.all([fetch('/api/league-update'),fetch('/api/participants')]);
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error||'Could not generate the draft.');
+    if(!accounts.ok)throw Error('Could not load recipient addresses.');
+    const {participants}=await accounts.json();
+    const addresses=new Map();
+    for(const entry of participants){
+      const email=entry.email?.trim();
+      if(email&&/^[^\s,;<>@]+@[^\s,;<>@]+\.[^\s,;<>@]+$/.test(email))
+        addresses.set(email.toLowerCase(),email);
+    }
+    emailDraft={snapshot:data.snapshot,lastSent:data.lastSent,recipients:[...addresses.values()]};
+    const draft=emailUpdateText(data);
+    panel.querySelector('[data-email-draft]').innerHTML=
+      '<label>BCC <input readonly data-email-bcc value="'+esc(emailDraft.recipients.join(', '))+'"></label>'+
+      '<label>Subject <input data-email-subject value="'+esc(draft.subject)+'"></label>'+
+      '<label>Message <textarea data-email-body rows="14">'+esc(draft.body)+'</textarea></label>'+
+      '<div class="tools gap">'+(addresses.size?'<a class="button" data-email-open>Open email draft</a>'+
+        '<button type="button" class="secondary" data-action="mark-update-sent">Mark as sent</button>':'')+'</div>'+
+      (addresses.size?'<p class="muted">If your email app doesn’t open, copy the BCC, subject, and message into a new email. Mark the update as sent after you send it.</p>':'');
+    updateEmailLink(panel);
+    status.textContent=addresses.size?addresses.size+' unique BCC '+(addresses.size===1?'address.':'addresses.')+
+      (data.lastSent?' Last sent '+eastern.format(data.lastSent)+'.':''):'No accounts have a usable email address.';
+  }catch(error){status.textContent=error.message}
+  finally{button.disabled=false}
+}
+
+async function markEmailUpdateSent(button){
+  if(!emailDraft||!window.confirm('Mark this update as sent? The next draft will start from these results.'))return;
+  const panel=button.closest('#league-email');
+  const status=panel.querySelector('[data-email-status]');
+  button.disabled=true;
+  try{
+    const {snapshot,lastSent}=emailDraft;
+    const response=await fetch('/api/league-update-sent',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({snapshot,lastSent})});
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error||'Could not mark the update as sent.');
+    panel.querySelector('[data-email-draft]').replaceChildren();
+    emailDraft=null;
+    status.textContent='Update marked sent at '+eastern.format(data.sentAt)+'.';
+  }catch(error){status.textContent=error.message;button.disabled=false}
+}
+
 function participantList(){
   const people=new Map();
   for(const entry of state.participants){
@@ -498,7 +601,7 @@ function participantList(){
   }).join('');
   return '<h2>Manage participants</h2><p class="participant-summary">$'+entryFee+' per sheet · Winner takes all · '+
     state.paidEntries+' paid · $'+(state.paidEntries*entryFee).toLocaleString('en-US')+' pot</p>'+
-    (cards||'<p>No participants yet.</p>');
+    emailUpdatePanel()+(cards||'<p>No participants yet.</p>');
 }
 
 function paymentFields(sheet={}){
@@ -1151,6 +1254,7 @@ document.addEventListener('change',event=>{
   if(event.target.name==='section')syncDraft(event.target.form);
 });
 document.addEventListener('input',event=>{
+  if(event.target.matches('[data-email-subject], [data-email-body]'))updateEmailLink(event.target.closest('#league-email'));
   if(event.target.name==='away'||event.target.name==='home')syncTeamNames(event.target.form);
 });
 document.addEventListener('click',event=>{
@@ -1162,6 +1266,8 @@ document.addEventListener('click',event=>{
   }
   const button=event.target.closest('button');
   if(!button) return;
+  if(button.dataset.action==='generate-update')generateEmailUpdate(button);
+  if(button.dataset.action==='mark-update-sent')markEmailUpdateSent(button);
   if(button.dataset.paymentSheet)
     mutate('participant-payment',{sheet:button.dataset.paymentSheet,paid:button.dataset.paid==='true'});
   if(button.dataset.removeGame&&!busy){

@@ -24,6 +24,17 @@ function importTeam(team:any, records:TeamRecord[]){
     fullName.slice(0,-clean(team.mascot).length-1):fullName),
     conference:record?.conference||'',record:recordText(record?.total),conferenceRecord:recordText(record?.conferenceGames)};
 }
+const leaguePickRows=`WITH entries AS (
+      SELECT sheet,game,side,team,'team' AS kind FROM sheet_picks
+      UNION ALL SELECT sheet,game,side,NULL,'total' FROM total_picks
+    )
+    SELECT e.*,s.name,u.name AS owner,s.paid_at IS NOT NULL AND s.payment_method IS NOT 'fun' AS eligible,
+      s.payment_method='fun' AS for_fun,guess.winning+guess.losing AS guess_total,
+      final.away_score+final.home_score AS actual_total
+    FROM entries e JOIN sheets s ON s.id=e.sheet JOIN users u ON u.id=s.uid
+    LEFT JOIN score_guesses guess ON guess.sheet=s.id
+    LEFT JOIN games final ON final.id=guess.game AND final.championship=1
+    WHERE ? OR s.uid=?`;
 async function hash(password:string,salt:string){
   const enc=new TextEncoder();
   const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);
@@ -54,6 +65,58 @@ export default {async fetch(request:Request,env:Env){
       s.payment_other,s.estimated_mail_date,s.paid_at FROM users u LEFT JOIN sheets s ON s.uid=u.id
       ORDER BY COALESCE(u.full_name,u.name) COLLATE NOCASE,u.id,s.name COLLATE NOCASE,s.id`).all();
     return json({participants:rows.results});
+  }
+  if(path==='/api/league-update'&&request.method==='GET'){
+    if(!user?.admin)fail('Admin access required.',403);
+    const [schedule,league,last,previousLock]=await Promise.all([
+      query('SELECT * FROM games ORDER BY kickoff,id').all(),
+      query(`SELECT COUNT(*) AS sheets,COUNT(DISTINCT uid) AS participants,
+        COUNT(CASE WHEN paid_at IS NOT NULL AND payment_method IS NOT 'fun' THEN 1 END) AS paid FROM sheets`).first(),
+      query('SELECT sent_at,results FROM league_email_updates WHERE id=1').first(),
+      query(`SELECT MIN(kickoff) AS kickoff FROM (${kickoffs})`).first()
+    ]);
+    const games=schedule.results;
+    const released=previousLock?.kickoff!=null&&now>=previousLock.kickoff;
+    const slots=bracketSlots(games);
+    const finals=released?games.filter(game=>game.winner):[];
+    const signature=(game:any)=>JSON.stringify([game.id,game.winner,game.away_score,game.home_score]);
+    const prior=new Set(last?JSON.parse(last.results):[]);
+    const changed=finals.filter(game=>!prior.has(signature(game)));
+    const rows=released?(await query(leaguePickRows,1,user.id).all()).results:[];
+    const ranks=rankSheets(games,rows,slots);
+    const eligible=ranks.filter(entry=>entry.eligible);
+    const leaderboard=eligible.length?eligible:ranks;
+    const leaders=leaderboard.filter(entry=>entry.rank===leaderboard[0]?.rank);
+    const recentById=new Map(changed.map(game=>[game.id,game]));
+    const markets=new Map<string,{name:string,correct:number,picks:number}>();
+    const pointsBySheet=new Map<string,number>();
+    for(const row of rows){
+      const game=recentById.get(row.game);
+      if(!game)continue;
+      const points=settledPick(game,row,slots);
+      if(points===null)continue;
+      pointsBySheet.set(row.sheet,(pointsBySheet.get(row.sheet)||0)+points);
+      const total=row.kind==='total';
+      if(total&&game.away_score+game.home_score===game.total_line||
+        !total&&game.home_spread!==null&&game.home_score-game.away_score+game.home_spread===0)continue;
+      const id=game.id+':'+(total?'total':'team');
+      const market=markets.get(id)||{name:game.bowl+(row.kind==='total'?' total':game.home_spread!==null?' spread':' winner'),correct:0,picks:0};
+      market.picks++;
+      if(points>0)market.correct++;
+      markets.set(id,market);
+    }
+    const orderedMarkets=[...markets.values()].sort((a,b)=>b.correct/b.picks-a.correct/a.picks);
+    const best=Math.max(0,...pointsBySheet.values());
+    const topRecent=best?ranks.filter(entry=>pointsBySheet.get(entry.id)===best).map(entry=>entry.name):[];
+    const next=games.find(game=>!game.winner&&game.kickoff>now);
+    return json({league,released,deadline:previousLock?.kickoff??null,lastSent:last?.sent_at??null,
+      season:seasonForDay(new Date(games[0]?.kickoff??now).toISOString().slice(0,10)),
+      snapshot:finals.map(signature),finished:games.length>0&&finals.length===games.length,
+      leaders:leaders.map(entry=>({name:entry.name,points:entry.points})),eligible:Boolean(eligible.length),
+      changed:changed.map(game=>({name:game.bowl,away:slots.get(game.id)?.away.actual,home:slots.get(game.id)?.home.actual,
+        awayScore:game.away_score,homeScore:game.home_score,winner:game.winner})),
+      safest:orderedMarkets[0],upset:orderedMarkets.length>1?orderedMarkets.at(-1):null,
+      topRecent,best,next:next?{name:next.bowl,kickoff:next.kickoff}:null});
   }
   if(path==='/api/bracket-team'&&request.method==='GET'){
     if(!user)fail('Sign in to view team stats.',401);
@@ -215,17 +278,7 @@ export default {async fetch(request:Request,env:Env){
     const picks=sheet?(await query('SELECT game,side,team FROM sheet_picks WHERE sheet=?',sheet.id).all()).results:[];
     const totals=sheet?(await query('SELECT game,side FROM total_picks WHERE sheet=?',sheet.id).all()).results:[];
     const guess=sheet?await query('SELECT game,winning+losing AS total FROM score_guesses WHERE sheet=?',sheet.id).first():null;
-    const rows=user?(await query(`WITH entries AS (
-      SELECT sheet,game,side,team,'team' AS kind FROM sheet_picks
-      UNION ALL SELECT sheet,game,side,NULL,'total' FROM total_picks
-    )
-    SELECT e.*,s.name,u.name AS owner,s.paid_at IS NOT NULL AND s.payment_method IS NOT 'fun' AS eligible,
-      s.payment_method='fun' AS for_fun,guess.winning+guess.losing AS guess_total,
-      final.away_score+final.home_score AS actual_total
-    FROM entries e JOIN sheets s ON s.id=e.sheet JOIN users u ON u.id=s.uid
-    LEFT JOIN score_guesses guess ON guess.sheet=s.id
-    LEFT JOIN games final ON final.id=guess.game AND final.championship=1
-    WHERE ? OR s.uid=?`,Number(standingsReleased||Boolean(user.admin)),user.id).all()).results:[];
+    const rows=user?(await query(leaguePickRows,Number(standingsReleased||Boolean(user.admin)),user.id).all()).results:[];
     const slots=bracketSlots(games);
     const payment=user?{venmo:'@WillAugustine64',last4:env.PAYMENT_VENMO_LAST4||'',address:env.PAYMENT_MAIL_ADDRESS||''}:null;
     const ranks=rankSheets(games,rows,slots);
@@ -424,6 +477,16 @@ export default {async fetch(request:Request,env:Env){
       b.paid?Date.now():null,clean(b.sheet),Number(b.paid)).run();
     if(!result.meta.changes)fail('Sheet not found or marked just for fun.',409);
     return json({ok:true});
+  }
+  if(path==='/api/league-update-sent'){
+    if(!Array.isArray(b.snapshot)||b.snapshot.some((entry:unknown)=>typeof entry!=='string'||entry.length>160)||
+      (b.lastSent!==null&&!Number.isSafeInteger(b.lastSent)))fail('Generate a new update before marking it sent.');
+    const saved=await query(`INSERT INTO league_email_updates (id,sent_at,results)
+      SELECT 1,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM league_email_updates WHERE id=1 AND sent_at=?)
+      ON CONFLICT(id) DO UPDATE SET sent_at=excluded.sent_at,results=excluded.results
+      WHERE league_email_updates.sent_at=?`,now,JSON.stringify(b.snapshot),b.lastSent,b.lastSent,b.lastSent).run();
+    if(!saved.meta.changes)fail('A newer update was already marked sent. Generate a fresh draft.',409);
+    return json({sentAt:now});
   }
   if(path==='/api/game-remove'){
     const id=clean(b.game);

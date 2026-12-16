@@ -38,6 +38,21 @@ function bracketSlots(games: Game[]) {
   return slots;
 }
 
+function settledPick(game:Game,row:any,slots:ReturnType<typeof bracketSlots>){
+  if(row.kind==='total'||game.home_spread!==null){
+    if(game.away_score===null||game.home_score===null)return null;
+    const total=row.kind==='total';
+    if(total&&game.total_line===null)return null;
+    const margin=total?game.away_score+game.home_score-game.total_line!:
+      game.home_score-game.away_score+game.home_spread!;
+    return margin===0?0:row.side===(margin>0?(total?'over':'home'):(total?'under':'away'))?(total?1:2):0;
+  }
+  if(!game.winner)return null;
+  return (game.section===playoffSection&&row.team
+    ?slots.get(game.id)![game.winner].actual===row.team
+    :game.winner===row.side)?2:0;
+}
+
 function rankSheets(games: Game[], rows: any[], slots: ReturnType<typeof bracketSlots>) {
   const schedule = new Map(games.map(game=>[game.id,game]));
   const entries = new Map<string, {id:string,name:string,owner:string,points:number,remaining:number,error:number,rank:number,eligible:boolean,forFun:boolean}>();
@@ -50,28 +65,14 @@ function rankSheets(games: Game[], rows: any[], slots: ReturnType<typeof bracket
         eligible:Boolean(row.eligible),forFun:Boolean(row.for_fun)};
       entries.set(row.sheet,entry);
     }
-    const hasScore = game.away_score !== null && game.home_score !== null;
-    if (row.kind === 'total') {
-      if (game.total_line === null) continue;
-      if (!hasScore) entry.remaining += 1;
-      else {
-        const margin = game.away_score! + game.home_score! - game.total_line;
-        if ((margin>0 && row.side==='over') || (margin<0 && row.side==='under')) entry.points += 1;
-      }
-    } else if (game.home_spread !== null) {
-      if (!hasScore) entry.remaining += 2;
-      else {
-        const margin = game.home_score! - game.away_score! + game.home_spread;
-        if ((margin>0 && row.side==='home') || (margin<0 && row.side==='away')) entry.points += 2;
-      }
-    } else if (game.section === playoffSection && row.team) {
-      const gameSlots = slots.get(game.id)!;
-      if (game.winner && gameSlots[game.winner].actual === row.team) entry.points += 2;
-      else if (!game.winner && [...gameSlots.away.viable,...gameSlots.home.viable].includes(row.team)) entry.remaining += 2;
-    } else {
-      if (!game.winner) entry.remaining += 2;
-      else if (game.winner === row.side) entry.points += 2;
-    }
+    if(row.kind==='total'&&game.total_line===null)continue;
+    const points=settledPick(game,row,slots);
+    if(points!==null)entry.points+=points;
+    else if(row.kind==='total')entry.remaining+=1;
+    else if(game.home_spread!==null||!game.winner&&(
+      game.section!==playoffSection||!row.team||
+      ['away','home'].some(side=>slots.get(game.id)![side as 'away'|'home'].viable.includes(row.team))
+    ))entry.remaining+=2;
     if (row.actual_total !== null && row.guess_total !== null) {
       entry.error = Math.abs(row.actual_total-row.guess_total);
     }
