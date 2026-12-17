@@ -49,6 +49,10 @@ try {
     db.exec(readFileSync('drizzle/0010_league_email_updates.sql','utf8'));
     db.exec('PRAGMA user_version=11');
   }
+  if(version<12){
+    db.exec(readFileSync('drizzle/0011_game_live_scores.sql','utf8'));
+    db.exec('PRAGMA user_version=12');
+  }
   db.exec('COMMIT');
 } catch(error){db.exec('ROLLBACK');throw error}
 export const DB={prepare(sql){
