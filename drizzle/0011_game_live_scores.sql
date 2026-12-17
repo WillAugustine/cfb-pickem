@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS game_live_scores (
+  game TEXT PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+  updated_at INTEGER NOT NULL,
+  snapshot TEXT NOT NULL
+);

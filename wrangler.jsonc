@@ -18,5 +18,6 @@
   "vars": {
     "ENABLE_TEST_BRACKET": true
   },
+  "triggers": { "crons": ["*/3 * * * *"] },
   "keep_vars": true
 }

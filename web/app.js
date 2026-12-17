@@ -31,7 +31,7 @@ let savingPicks=false,pickStatusTimer,pickRefresh;
 const sheetsLocked=()=>state.sheetDeadline!=null&&Date.now()>=state.sheetDeadline;
 
 async function loadState(sheetId,signal){
-  const response=await fetch('/api/state?sheet='+encodeURIComponent(sheetId)+(printParams?.has('all')?'&print=all':''),{signal});
+  const response=await fetch('/api/state?sheet='+encodeURIComponent(sheetId)+(printParams?.has('all')?'&print=all':'')+(path==='/upcoming'?'&live=1':''),{signal});
   if(!response.ok)throw Error('Could not load the bowl board. Refresh to retry.');
   return response.json();
 }
@@ -86,6 +86,14 @@ function pickInstructions(section,paper=false){
     'Any plus or minus odds shown are for reference. Every correct winner earns the same points.</p>';
 }
 
+function finalScoreLabel(game){
+  if(!game.winner)return '';
+  if(game.away_score==null||game.home_score==null)return 'Final';
+  const slots=state.slots[game.id];
+  return 'Final · '+(slots.away.actual||game.away)+' '+game.away_score+' – '+
+    (slots.home.actual||game.home)+' '+game.home_score;
+}
+
 function matchup(game, interactive, showPicks=interactive, sheetView=false) {
   const pick = showPicks ? state.picks.find(entry => entry.game === game.id) : null;
   const locked = sheetsLocked() || game.winner;
@@ -137,7 +145,7 @@ function matchup(game, interactive, showPicks=interactive, sheetView=false) {
       ' <span>('+esc(eastern.format(game.kickoff))+')</span></h4>'+
       (shared.length?'<small>'+shared.map(esc).join(' · ')+'</small>':'')+
       (missing.length?'<span class="pick-warning noprint">'+missing.join(' · ')+'</span>':'')+
-      (game.winner?'<span class="tag noprint">Final</span>':'')+'</div>'+
+      (game.winner?'<span class="tag noprint">'+esc(finalScoreLabel(game))+'</span>':'')+'</div>'+
       '<div class="choices sheet-matchup-choices'+(total?' has-total':'')+'">'+
       teams+
       total+'</div></article>';
@@ -775,7 +783,8 @@ function playoffBracket(interactive,paper=null, sheetPicks=state.picks){
     const name=game.bowl||roundNames[column]||'Playoff game';
     const kickoff=bracketKickoff.format(game.kickoff);
     const header='<div class="bracket-matchup-heading"><h4>'+esc(name)+'</h4>'+
-      '<time datetime="'+new Date(game.kickoff).toISOString()+'">'+esc(kickoff)+'</time></div>';
+      '<time datetime="'+new Date(game.kickoff).toISOString()+'">'+esc(kickoff)+'</time>'+
+      (game.winner?'<small class="bracket-final noprint">'+esc(finalScoreLabel(game))+'</small>':'')+'</div>';
     return '<article class="bracket-matchup'+(missing?' bracket-missing':'')+'" title="'+esc(name+(missing?' · Pick missing':''))+
       '" aria-label="'+esc(name+' · '+kickoff+(missing?' · Pick missing':''))+'" data-column="'+(column+1)+'" data-row="'+(row+2)+'">'+header+picks+'</article>';
   }).join('');
@@ -932,20 +941,41 @@ function desiredOutcome(game) {
   return wishes.length?wishes.map(esc).join(' '):'No pick on this sheet yet.';
 }
 
+const liveUpdateTime=new Intl.DateTimeFormat('en-US',{
+  timeZone:'America/New_York',hour:'numeric',minute:'2-digit',timeZoneName:'short'
+});
+
 function upcomingPage() {
   const games=state.games.filter(game=>!game.winner).sort((a,b)=>a.kickoff-b.kickoff);
   const select=state.sheet?'<label class="upcoming-sheet">Show picks for<select id="sheet">'+state.sheets.map(sheet=>
     '<option value="'+esc(sheet.id)+'" '+(sheet.id===state.sheet.id?'selected':'')+'>'+esc(sheet.name)+'</option>').join('')+'</select></label>':'';
-  const cards=games.map(game=>{
+  const groups={live:[],upcoming:[],awaiting:[]};
+  for(const game of games){
+    const live=state.liveScores?.[game.id];
+    const group=live?'live':game.kickoff>state.now?'upcoming':state.now-game.kickoff<6*3600000?'live':'awaiting';
     const slots=state.slots[game.id];
-    const title=(slots.away.actual||game.away||'TBD')+' vs '+(slots.home.actual||game.home||'TBD');
-    const status=game.kickoff<=Date.now()?'Underway · awaiting final score':'Upcoming';
+    const away=slots.away.actual||game.away||'TBD';
+    const home=slots.home.actual||game.home||'TBD';
+    const score=live&&live.away!=null&&live.home!=null;
+    const title=score?away+' '+live.away+' – '+home+' '+live.home:away+' vs. '+home;
+    const progress=live?[
+      live.period?(live.period<=4?'Q'+live.period:'OT '+(live.period-4)):'',
+      live.clock,
+      live.possession?'Possession: '+live.possession:'',
+      'As of '+liveUpdateTime.format(live.updatedAt)
+    ].filter(Boolean).map(esc).join(' · '):'';
     const meta=[eastern.format(game.kickoff),game.location,game.watch_on?'Watch on '+game.watch_on:''].filter(Boolean);
-    return '<article class="panel upcoming-card"><div class="row"><h2>'+esc(game.bowl)+'</h2><span class="tag">'+status+
-      '</span></div><h3>'+esc(title)+'</h3><p class="muted">'+meta.map(esc).join(' · ')+'</p>'+
-      (state.user?'<p class="wish">'+desiredOutcome(game)+'</p>':'')+'</article>';
-  }).join('');
-  return heading('Upcoming games')+select+(cards||panel('No games pending','Games appear here when the commissioner adds them.'));
+    groups[group].push('<article class="panel upcoming-card"><h3>'+esc(game.bowl)+'</h3>'+
+      '<p class="upcoming-matchup">'+esc(title)+'</p><p class="muted">'+meta.map(esc).join(' · ')+'</p>'+
+      (progress?'<p class="live-game-progress">'+progress+'</p>':
+        group==='live'?'<p class="muted">Scheduled kickoff has passed. Live details unavailable.</p>':'')+
+      (state.user?'<p class="wish">'+desiredOutcome(game)+'</p>':'')+'</article>');
+  }
+  const section=(name,cards,empty='')=>cards.length||empty?'<section class="upcoming-group"><h2>'+name+'</h2>'+
+    (cards.join('')||'<p class="muted">'+empty+'</p>')+'</section>':'';
+  return heading('Upcoming games')+'<p class="muted live-score-note">We check for updates every 3 minutes during games. Scores, clock and possession may be delayed or unavailable.</p>'+
+    select+'<div id="game-status-sections">'+section('In progress',groups.live,'No games in progress.')+
+    section('Upcoming',groups.upcoming,'No upcoming games.')+section('Awaiting final scores',groups.awaiting)+'</div>';
 }
 
 
@@ -1632,3 +1662,21 @@ if(!printRoute&&!path.startsWith('/admin')){
   }
 }
 refresh().catch(error=>main.textContent=error.message);
+if(path==='/upcoming'){
+  setInterval(async()=>{
+    if(document.hidden||!state)return;
+    const id=localStorage.getItem('activeSheet')||'';
+    try{
+      const updated=await loadState(id);
+      if((localStorage.getItem('activeSheet')||'')!==id)return;
+      const sections=main.querySelector('#game-status-sections');
+      if(!sections)return;
+      state=updated;
+      const content=document.createElement('template');
+      content.innerHTML=upcomingPage();
+      sections.replaceWith(content.content.querySelector('#game-status-sections'));
+    }catch{
+      // Keep the last score and its timestamp if the refresh fails.
+    }
+  },60000);
+}

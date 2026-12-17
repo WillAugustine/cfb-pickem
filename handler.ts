@@ -40,7 +40,11 @@ async function hash(password:string,salt:string){
   const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);
   return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode(salt),iterations:100000,hash:'SHA-256'},key,256))
 }
-export default {async fetch(request:Request,env:Env){
+export default {
+ async scheduled(event:{scheduledTime:number},env:Env){
+  await syncGameScores(env,event.scheduledTime);
+ },
+ async fetch(request:Request,env:Env){
  try {
   const url=new URL(request.url),path=url.pathname;
   if(!path.startsWith('/api/')){
@@ -185,18 +189,13 @@ export default {async fetch(request:Request,env:Env){
       const game=games.find(g=>g.id===clean(url.searchParams.get('game')));
       if(!game||game.kickoff>now)fail('Choose a game that has kicked off.');
       const slots=bracketSlots(games).get(game.id)!;
-      const away=schoolKey(slots.away.actual||''),home=schoolKey(slots.home.actual||'');
-      if(!away||!home)fail('Resolve both playoff slots first.');
+      if(!slots.away.actual||!slots.home.actual)fail('Resolve both playoff slots first.');
       const day=new Date(game.kickoff).toISOString().slice(0,10);
-      const rows=await cfbdGet(key,'/games?year='+seasonForDay(day)+'&seasonType=postseason');
-      const matches=(Array.isArray(rows)?rows:[]).filter(row=>{
-        const names=[schoolKey(row.awayTeam||''),schoolKey(row.homeTeam||'')];
-        return row.completed&&validScore(row.awayPoints)&&validScore(row.homePoints)&&
-          names.includes(away)&&names.includes(home)&&Math.abs(Date.parse(row.startDate)-game.kickoff)<=12*3600000;
-      });
-      if(matches.length!==1)fail('No unique CFBD final found for those schools and kickoff.',404);
-      const result=matches[0],reversed=schoolKey(result.homeTeam)===away;
-      return json({id:result.id,away:reversed?result.homePoints:result.awayPoints,home:reversed?result.awayPoints:result.homePoints});
+      const rows=postseasonScores(await cfbdGet(key,'/games?year='+seasonForDay(day)+'&seasonType=postseason'));
+      const result=matchScore(game,slots,rows.filter(row=>finalScore(row)),12);
+      const score=finalScore(result);
+      if(!score)fail('No unique CFBD final found for those schools and kickoff.',404);
+      return json({id:result?.id,...score});
     }
   }
   if(path==='/api/import-games' && request.method==='GET'){
@@ -313,7 +312,13 @@ export default {async fetch(request:Request,env:Env){
     const pickedGames=user?.admin?new Set(rows.map(row=>row.game)):null;
     const gameEdits=pickedGames?Object.fromEntries(games.map(game=>[game.id,
       game.section!==playoffSection&&game.kickoff>now&&!game.winner&&!pickedGames.has(game.id)])):undefined;
-    return json({user,sheets,sheet,games,gameEdits,picks,totals,guess,payment,sheetDeadline:deadline?.kickoff??null,
+    let liveScores;
+    if(url.searchParams.get('live')==='1'){
+      const live=await query(`SELECT live.game,live.updated_at,live.snapshot FROM game_live_scores live
+        JOIN games ON games.id=live.game WHERE games.winner IS NULL AND live.updated_at>?`,now-15*60000).all();
+      liveScores=Object.fromEntries(live.results.map(row=>[row.game,{...JSON.parse(row.snapshot),updatedAt:row.updated_at}]));
+    }
+    return json({user,sheets,sheet,games,gameEdits,liveScores,picks,totals,guess,payment,sheetDeadline:deadline?.kickoff??null,
       slots:Object.fromEntries(slots),ranks:standings,standingsReleased,paidEntries:league?.paid??0,participants:league?.participants??0,printSheets,now})
   }
   if(request.method!=='POST')return json({error:'Unknown endpoint'},404);
@@ -672,11 +677,8 @@ export default {async fetch(request:Request,env:Env){
     if(!game||game.kickoff>now)fail('Results open at kickoff.');
     const slots=bracketSlots(games).get(game.id)!;
     if(!slots.away.actual||!slots.home.actual)fail('Record the earlier playoff results first.');
-    const winner=b.away>b.home?'away':'home';
-    if(!(await query(`UPDATE games SET winner=?,away_score=?,home_score=? WHERE id=?
-      AND (winner IS NULL OR winner=? OR NOT EXISTS (
-        SELECT 1 FROM games next WHERE next.winner IS NOT NULL AND (next.away_source=games.id OR next.home_source=games.id)
-      ))`,winner,b.away,b.home,game.id,winner).run()).meta.changes)fail('Correct the dependent playoff result first.',409);
+    if(!(await finalScoreWrite(query,game,{away:b.away,home:b.home}).run()).meta.changes)
+      fail('Correct the dependent playoff result first.',409);
     return json({ok:true})
   }
   return json({error:'Unknown endpoint'},404)
