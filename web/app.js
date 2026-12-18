@@ -195,24 +195,29 @@ function board(preview=false) {
     const against=select&&ownIds.size&&!ownIds.has(entry.id)?
       '<a class="standings-compare-link" href="/sheets/compare?from=standings&amp;against='+encodeURIComponent(entry.id)+'">'+
       'Compare against my sheet</a>':'';
-    return '<tr class="'+(entry.eligible?'':'standing-ineligible')+'">'+
-      (select?'<td><input type="checkbox" name="sheet" value="'+esc(entry.id)+'" aria-label="Select '+esc(entry.name+' by '+entry.owner)+'"></td>':'')+
-      '<td>'+entry.rank+'</td><td>'+esc(entry.name)+
-      '<small class="standing-status">'+esc(entry.owner)+' · '+eligibility+'</small>'+against+'</td><td class="digits">'+entry.points+
-      '</td><td class="digits">'+entry.remaining+'</td></tr>';
+    return '<tr role="row" class="'+(entry.eligible?'':'standing-ineligible')+'">'+
+      (select?'<td role="cell" class="standing-select"><label class="standing-checkbox"><input type="checkbox" name="sheet" value="'+
+        esc(entry.id)+'" aria-label="Select '+esc(entry.name+' by '+entry.owner)+' for comparison"><span class="standing-mobile-label" aria-hidden="true">Compare</span></label></td>':'')+
+      '<td role="cell" class="standing-rank"><span class="standing-mobile-label" aria-hidden="true">Rank</span>'+entry.rank+'</td>'+
+      '<td role="cell" class="standing-sheet"><span class="standing-name">'+esc(entry.name)+'</span>'+
+      '<small class="standing-status">'+esc(entry.owner)+' · '+eligibility+'</small>'+against+'</td>'+
+      '<td role="cell" class="digits standing-points"><span class="standing-mobile-label" aria-hidden="true">Points</span>'+entry.points+'</td>'+
+      '<td role="cell" class="digits standing-remaining"><span class="standing-mobile-label" aria-hidden="true">Points left</span>'+entry.remaining+'</td></tr>';
   }).join('');
-  const table='<table><thead><tr>'+(select?'<th scope="col">Compare</th>':'')+
-    '<th scope="col">Rank</th><th scope="col">Sheet</th><th scope="col">Pts</th>'+
-    '<th scope="col">'+(preview?'Pts left':'Possible points remaining')+'</th></tr></thead><tbody>'+rows+'</tbody></table>';
+  const table='<table role="table" class="'+(preview?'':'standings-table')+'"><thead role="rowgroup"><tr role="row">'+
+    (select?'<th scope="col" role="columnheader">Compare</th>':'')+
+    '<th scope="col" role="columnheader">Rank</th><th scope="col" role="columnheader">Sheet</th><th scope="col" role="columnheader">Pts</th>'+
+    '<th scope="col" role="columnheader">'+(preview?'Pts left':'Possible points remaining')+'</th></tr></thead><tbody role="rowgroup">'+rows+'</tbody></table>';
   let content='<p class="gap">'+(state.user?'Sheets appear after their first saved pick.':'Sign in to see league standings.')+'</p>';
   if(rows)content=preview?table:'<form action="/sheets/compare" method="get" data-compare-form class="standings-compare">'+
     '<input type="hidden" name="from" value="standings"><div class="tools"><button type="submit">Compare selected sheets</button>'+
     '<a class="standings-compare-link" href="/sheets/compare?from=standings">Browse all sheets</a></div>'+
+    (select?'<p class="standings-mobile-help">Check two or more sheets below to compare their picks.</p>':'')+
     '<p data-compare-validation role="alert" hidden></p><div class="comparison-scroll" tabindex="0" aria-label="League standings">'+table+'</div></form>'+
     '<small>Remaining points count saved picks that can still earn points. Ties go to the guess closest to the championship game’s combined score.</small>';
   if(!state.standingsReleased)content='<p class="gap">'+standingsReleaseNote()+'</p>';
   else if(select&&!rows)content+='<a class="standings-compare-link" href="/sheets/compare?from=standings">Browse sheets to compare</a>';
-  return '<section class="panel scoreboard"><h2>Scoreboard</h2>'+leagueSummary()+content+
+  return '<section class="panel scoreboard'+(preview?'':' standings-board')+'"><h2>Scoreboard</h2>'+leagueSummary()+content+
     (preview&&state.user?'<a class="home-standings-link" href="/standings">Full standings</a>':'')+'</section>';
 }
 
