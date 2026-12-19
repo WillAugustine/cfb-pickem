@@ -4,7 +4,9 @@ const pickStatus = document.querySelector('#pick-save-status');
 const path = location.pathname;
 const printRoute=path==='/sheets/print';
 const comparisonRoute=path==='/sheets/compare';
-const standingsGrid=path==='/standings'&&new URLSearchParams(location.search).get('view')==='grid';
+const standingsView=path==='/standings'?new URLSearchParams(location.search).get('view'):null;
+const standingsGrid=standingsView==='grid';
+const standingsStatistics=standingsView==='statistics';
 const printParams=printRoute?new URLSearchParams(location.search):null;
 const sections = ['Money Line', 'Over/Under', 'Spreads', 'College Football Playoffs'];
 const playoffSection=sections[3];
@@ -50,11 +52,11 @@ async function refresh(keepDrafts=false) {
     const response=await fetch('/api/sheet-comparison?all=1').catch(()=>null);
     if(response?.ok)state.grid=(await response.json()).entries;
   }
-  if(path==='/statistics'&&state.user&&state.standingsReleased){
+  if(standingsStatistics&&state.user&&state.standingsReleased){
     const response=await fetch('/api/statistics').catch(()=>null);
     if(response?.ok)state.statistics=await response.json();
   }
-  if((path==='/standings'||path==='/statistics'||comparisonRoute)&&state.sheetDeadline!=null&&!state.standingsReleased){
+  if((path==='/standings'||comparisonRoute)&&state.sheetDeadline!=null&&!state.standingsReleased){
     clearTimeout(sheetLockTimer);
     const delay=Math.max(25,state.sheetDeadline-state.now+25);
     sheetLockTimer=setTimeout(()=>refresh().catch(error=>status.textContent=error.message),Math.min(delay,2147483647));
@@ -245,11 +247,10 @@ async function loadComparison(){
   state.comparison=await response.json();
 }
 
-function statisticsPage(){
-  const title=heading('Statistics');
-  if(!state.standingsReleased)return title+panel('League statistics','<p>'+standingsReleaseNote()+'</p>');
+function standingsStatisticsPanel(){
+  if(!state.standingsReleased)return panel('League statistics','<p>'+standingsReleaseNote()+'</p>');
   const stats=state.statistics;
-  if(!stats)return title+panel('League statistics','<p>Could not load statistics. <a href="/statistics">Try again</a>.</p>');
+  if(!stats)return panel('League statistics','<p>Could not load statistics. <a href="/standings?view=statistics">Try again</a>.</p>');
   const {finished,scheduled,sheets,markets,leaders,champions,personal}=stats;
   const share=(correct,total)=>Math.round(100*correct/total)+'%';
   const correct=markets.reduce((sum,market)=>sum+market.correct,0);
@@ -288,18 +289,21 @@ function statisticsPage(){
     (personalCards?'<div class="stats-breakdowns">'+personalCards+'</div>':'<p class="muted">You don’t have any pick sheets.</p>')+'</section>';
   const breakdown=card('Pick breakdown',markets.length?'<ul>'+markets.map(market=>'<li>'+pickResult(market)+'</li>').join('')+'</ul>':
     '<p>Pick results will appear as games go final.</p>');
-  return title+counts+personalSection+highlights+'<div class="stats-breakdowns">'+breakdown+championSection+'</div>'+
+  return counts+personalSection+highlights+'<div class="stats-breakdowns">'+breakdown+championSection+'</div>'+
     '<p class="muted stats-note">Accuracy uses settled picks from all sheets. Missing picks and pushes are excluded.</p>';
 }
 
 function standingsPage(){
   const views='<nav class="standings-views" aria-label="Standings view">'+
-    '<a href="/standings"'+(!standingsGrid?' aria-current="page"':'')+'>Standings</a>'+
-    '<a href="/standings?view=grid"'+(standingsGrid?' aria-current="page"':'')+'>Grid view</a></nav>';
+    '<a href="/standings"'+(!standingsGrid&&!standingsStatistics?' aria-current="page"':'')+'>Standings</a>'+
+    '<a href="/standings?view=grid"'+(standingsGrid?' aria-current="page"':'')+'>Grid view</a>'+
+    '<a href="/standings?view=statistics"'+(standingsStatistics?' aria-current="page"':'')+'>Statistics</a></nav>';
+  const title=heading('Standings')+views;
+  if(standingsStatistics)return title+standingsStatisticsPanel();
+  if(!standingsGrid||!state.standingsReleased)return title+board();
   const ranks=new Map(state.ranks.map(entry=>[entry.id,entry]));
   const grid=state.grid?.slice().sort((a,b)=>(ranks.get(a.id)?.rank??Infinity)-(ranks.get(b.id)?.rank??Infinity));
-  return heading('Standings')+views+(!standingsGrid?board():
-    !grid?panel('Picks grid','<p>Could not load the picks grid. <a href="/standings?view=grid">Try again</a>.</p>'):
+  return title+(!grid?panel('Picks grid','<p>Could not load the picks grid. <a href="/standings?view=grid">Try again</a>.</p>'):
     !grid.length?panel('Picks grid','<p>No sheets are available to compare yet.</p>'):comparisonTable(grid,ranks));
 }
 
@@ -1114,8 +1118,7 @@ function render() {
     document.body.classList.add('home-page');
     main.innerHTML=home();
   }
-  else if(path==='/statistics'&&(!state.standingsReleased||user))main.innerHTML=statisticsPage();
-  else if(path==='/standings'&&!state.standingsReleased)main.innerHTML=heading('Standings')+board();
+  else if(path==='/standings'&&!state.standingsReleased)main.innerHTML=standingsPage();
   else if (!user && path!=='/upcoming') main.innerHTML=auth();
   else if (path==='/login') location.replace('/sheets');
   else if (path==='/admin'||path==='/admin/bracket'||path==='/admin/participants') main.innerHTML=admin();
