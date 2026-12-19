@@ -895,7 +895,7 @@ function playoffBracket(interactive,paper=null, sheetPicks=state.picks){
   }).join('');
   const bracket='<div class="bracket-scroll" tabindex="0" aria-label="Playoff bracket, scroll to see later rounds"><div class="bracket-grid'+(paper?'':' bracket-with-kickoffs')+'" data-columns="'+
     columnCount+'">'+(paper?'':headings+connectors)+cards+'</div></div>';
-  if(paper)return '<section class="paper-section"><h2>College Football Playoff Bracket</h2>'+
+  if(paper)return '<section class="paper-section paper-playoff"><h2>College Football Playoff Bracket</h2>'+
     '<p class="paper-instructions">Circle each first-round winner and write your winners on the lines for later rounds. Teams with a bye start in the second round. Each correct winner earns 2 points.</p>'+bracket+'</section>';
   return panel('College Football Playoff','<p class="bracket-help">Pick one winner per matchup, starting in the first round. Each winner you pick moves into the next round, where you pick again. Teams with a bye start in the second round. Each correct winner earns 2 points. An amber outline marks a missing pick.</p>'+
     bracket);
