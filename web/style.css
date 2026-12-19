@@ -316,9 +316,17 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
 .paper-total { align-self:center; font-size:10pt }
 .paper-total > div { display:flex; justify-content:space-around; gap:.04in; margin-top:.045in; font-weight:bold }
 .paper-sheet .bracket-scroll { text-align:left; padding-bottom:0 }
-.paper-sheet .bracket-grid { --round-width:1.63in; --round-gap:.18in; --slot-height:.21in; margin-inline:auto; padding-bottom:.42in }
+.paper-sheet .bracket-grid {
+  --round-width:1.63in; --round-gap:.18in; --slot-height:.21in;
+  grid-auto-rows:minmax(var(--slot-height),auto);
+  margin-inline:auto; padding-bottom:.1in;
+}
 .paper-sheet .bracket-round { font:bold 10pt/1.1 "Times New Roman",Times,serif }
-.paper-sheet .paper-bracket-entry { border:0; border-radius:0; background:transparent; grid-template: auto / minmax(0,1fr) 3.8em; align-content:center; gap:.05in }
+.paper-sheet .paper-bracket-entry {
+  height:auto; align-self:stretch; align-content:center; gap:.05in;
+  grid-template:auto / minmax(0,1fr) 3.8em;
+  border:0; border-radius:0; background:transparent;
+}
 .paper-bracket-time { align-self:center; font-size:7.5pt }
 .paper-bracket-slot { font-size:8.5pt; min-height:.16in; padding:.015in .03in; overflow-wrap:anywhere; border-bottom:1px solid #222 }
 .paper-bracket-bye { margin-top:.07in }
@@ -335,7 +343,7 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
   .print-document main { width:auto }
   .paper-sheet { padding:0 }
   .paper-sheet .bracket-scroll { overflow:visible }
-  .paper-sheet .bracket-grid { break-inside:avoid }
+  .paper-playoff { break-inside:avoid }
 }
 
 .sheet-deadline { background:#fff1cc; border:1px solid #c18b22; border-left:5px solid #98671c; color:#432d0c; padding:.85rem 1rem; margin:1rem 0; border-radius:5px }
