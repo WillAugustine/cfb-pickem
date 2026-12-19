@@ -512,7 +512,7 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
   }
 }
 
-.standings-views { gap:.25rem; margin:0 0 1rem }
+.standings-views { flex-wrap:wrap; gap:.25rem; margin:0 0 1rem }
 .standings-views a {
   display:inline-flex; align-items:center; min-height:44px; padding:.35rem .85rem;
   border:1px solid var(--rule); border-radius:4px; background:white; font-weight:600;
