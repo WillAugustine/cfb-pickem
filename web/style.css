@@ -544,3 +544,30 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
   .standings-grid-panel .comparison-scroll { max-height:64vh }
   .standings-grid-panel .comparison-table th:first-child:not([scope="rowgroup"]) { min-width:7rem; max-width:8rem }
 }
+
+.stats-summary {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.65rem;
+  color:white; background:#15352b; border-top:4px solid #b79252;
+  border-radius:5px; padding:1rem; margin-bottom:1rem;
+}
+.stats-summary strong,.stats-summary span { display:block }
+.stats-summary strong { color:#ffe0a1; font-size:clamp(1.25rem,4vw,2rem); line-height:1.2 }
+.stats-summary span { font-size:.86rem }
+.stats-highlights,.stats-breakdowns { display:grid; gap:1rem; align-items:start }
+.stats-highlights { grid-template-columns:repeat(3,minmax(0,1fr)) }
+.stats-breakdowns { grid-template-columns:repeat(2,minmax(0,1fr)) }
+.stats-card { min-width:0; overflow-wrap:anywhere; margin-bottom:1rem }
+.stats-card h2 { color:var(--pine); font-size:1.25rem }
+.stats-card ul { list-style:none; padding:0; margin:0 }
+.stats-card li+li { border-top:1px solid var(--rule); padding-top:.55rem; margin-top:.55rem }
+.stats-card :is(strong,small,span) { display:block }
+.stats-card span { font-variant-numeric:tabular-nums }
+@media (max-width:650px) {
+  .stats-highlights,.stats-breakdowns { grid-template-columns:1fr; gap:0 }
+  .stats-card { padding:1rem }
+}
+.stats-personal { margin:0 0 1rem }
+.stats-personal > h2 { margin-bottom:.6rem }
+.stats-sheet h3 { margin:0 0 .35rem; color:var(--pine) }
+.stats-sheet p { margin:0 0 .35rem }
+.stats-sheet h4 { margin:.65rem 0 .35rem }

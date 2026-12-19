@@ -50,7 +50,11 @@ async function refresh(keepDrafts=false) {
     const response=await fetch('/api/sheet-comparison?all=1').catch(()=>null);
     if(response?.ok)state.grid=(await response.json()).entries;
   }
-  if((path==='/standings'||comparisonRoute)&&state.sheetDeadline!=null&&!state.standingsReleased){
+  if(path==='/statistics'&&state.user&&state.standingsReleased){
+    const response=await fetch('/api/statistics').catch(()=>null);
+    if(response?.ok)state.statistics=await response.json();
+  }
+  if((path==='/standings'||path==='/statistics'||comparisonRoute)&&state.sheetDeadline!=null&&!state.standingsReleased){
     clearTimeout(sheetLockTimer);
     const delay=Math.max(25,state.sheetDeadline-state.now+25);
     sheetLockTimer=setTimeout(()=>refresh().catch(error=>status.textContent=error.message),Math.min(delay,2147483647));
@@ -239,6 +243,53 @@ async function loadComparison(){
   const response=await fetch('/api/sheet-comparison?'+requested);
   if(!response.ok)throw Error('Could not load sheets to compare. Refresh to try again.');
   state.comparison=await response.json();
+}
+
+function statisticsPage(){
+  const title=heading('Statistics');
+  if(!state.standingsReleased)return title+panel('League statistics','<p>'+standingsReleaseNote()+'</p>');
+  const stats=state.statistics;
+  if(!stats)return title+panel('League statistics','<p>Could not load statistics. <a href="/statistics">Try again</a>.</p>');
+  const {finished,scheduled,sheets,markets,leaders,champions,personal}=stats;
+  const share=(correct,total)=>Math.round(100*correct/total)+'%';
+  const correct=markets.reduce((sum,market)=>sum+market.correct,0);
+  const graded=markets.reduce((sum,market)=>sum+market.picks,0);
+  const consensus=markets.filter(market=>market.picks>1&&market.correct===market.picks);
+  const upset=markets.filter(market=>market.kind==='winner'&&market.correct*2<market.picks).at(-1);
+  const counts='<div class="stats-summary">'+[
+    [finished+' / '+scheduled,'Games final'],[sheets,'Sheets with picks'],[graded?share(correct,graded):'—','Pick accuracy']
+  ].map(([value,label])=>'<div><strong>'+esc(value)+'</strong><span>'+label+'</span></div>').join('')+'</div>';
+  const pickResult=market=>'<strong>'+esc(market.name)+'</strong><small>'+esc(market.detail)+'</small>'+
+    '<span>'+market.correct+' of '+market.picks+' correct · '+share(market.correct,market.picks)+'</span>';
+  const card=(name,markup)=>'<section class="panel stats-card"><h2>'+name+'</h2>'+markup+'</section>';
+  const highlights='<div class="stats-highlights">'+
+    card('Biggest upset',upset?pickResult(upset):'<p>No outright winner has been picked by fewer than half of the sheets that made a pick.</p>')+
+    card('Unanimous picks',consensus.length?'<ul>'+consensus.map(market=>'<li>'+pickResult(market)+'</li>').join('')+'</ul>':
+      '<p>No unanimous correct picks yet.</p>')+
+    card('Scoring leaders',leaders.length?'<ul>'+leaders.map(entry=>'<li><strong>'+esc(entry.name)+'</strong><span>'+entry.points+' points</span></li>').join('')+'</ul>':
+      '<p>No sheets have scored yet.</p>')+'</div>';
+  const championTotal=champions.reduce((sum,entry)=>sum+entry.count,0);
+  const championSection=champions.length?card('Championship picks',
+    '<ul>'+champions.map(entry=>'<li><strong>'+esc(entry.team)+'</strong><small>'+esc(entry.status)+'</small><span>'+
+      entry.count+' of '+championTotal+' · '+share(entry.count,championTotal)+'</span></li>').join('')+'</ul>'):'';
+  const personalCards=personal.map(sheet=>{
+    const accuracy=sheet.accuracy;
+    const comparison=sheet.rank==null?'No saved picks yet.':
+      'Rank #'+sheet.rank+' of '+sheets+' · '+(sheet.behind?sheet.behind+' points behind the leader':'At the top on points');
+    const accuracyText=accuracy.total?'Accuracy '+accuracy.correct+' of '+accuracy.total+
+      ' · '+share(accuracy.correct,accuracy.total)+(graded?' · League '+share(correct,graded):''):'No settled picks yet.';
+    const unique=sheet.unique.length?'<h4>Only this sheet got it right</h4><ul>'+sheet.unique.map(pick=>
+      '<li><strong>'+esc(pick.choice)+'</strong><small>'+esc(pick.name)+' · '+esc(pick.detail)+'</small></li>').join('')+'</ul>':
+      '<p class="muted">This sheet hasn’t been the only one to get a pick right yet.</p>';
+    return '<article class="panel stats-card stats-sheet"><h3>'+esc(sheet.name)+'</h3><p>'+esc(comparison)+'</p>'+
+      '<p>'+sheet.points+' points · '+sheet.remaining+' points left</p><p>'+esc(accuracyText)+'</p>'+unique+'</article>';
+  }).join('');
+  const personalSection='<section class="stats-personal"><h2>Your statistics</h2>'+
+    (personalCards?'<div class="stats-breakdowns">'+personalCards+'</div>':'<p class="muted">You don’t have any pick sheets.</p>')+'</section>';
+  const breakdown=card('Pick breakdown',markets.length?'<ul>'+markets.map(market=>'<li>'+pickResult(market)+'</li>').join('')+'</ul>':
+    '<p>Pick results will appear as games go final.</p>');
+  return title+counts+personalSection+highlights+'<div class="stats-breakdowns">'+breakdown+championSection+'</div>'+
+    '<p class="muted stats-note">Accuracy uses settled picks from all sheets. Missing picks and pushes are excluded.</p>';
 }
 
 function standingsPage(){
@@ -1063,6 +1114,7 @@ function render() {
     document.body.classList.add('home-page');
     main.innerHTML=home();
   }
+  else if(path==='/statistics'&&(!state.standingsReleased||user))main.innerHTML=statisticsPage();
   else if(path==='/standings'&&!state.standingsReleased)main.innerHTML=heading('Standings')+board();
   else if (!user && path!=='/upcoming') main.innerHTML=auth();
   else if (path==='/login') location.replace('/sheets');
