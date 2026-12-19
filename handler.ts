@@ -244,11 +244,14 @@ export default {
     const {results:sheets}=await query(`SELECT s.id,s.name,u.name AS owner,s.uid=? AS is_mine
       FROM sheets s JOIN users u ON u.id=s.uid
       WHERE ? OR s.uid=? ORDER BY is_mine DESC,s.name COLLATE NOCASE,u.name,s.id`,user.id,Number(released),user.id).all();
-    const requested=[...new Set(url.searchParams.getAll('sheet'))];
+    const grid=url.searchParams.get('all')==='1';
+    if(grid&&!released)fail('The picks grid opens when all sheets lock.',403);
+    const requested=grid?sheets.map(sheet=>sheet.id):[...new Set(url.searchParams.getAll('sheet'))];
     const available=new Map(sheets.map(sheet=>[sheet.id,sheet]));
     const selected=requested.map(id=>available.get(id)).filter(Boolean);
     const entries=selected.map(sheet=>({...sheet,
-      picks:[] as {game:string,side:string,team:string|null}[],totals:[] as {game:string,side:string}[],guess:null as number|null
+      picks:[] as {game:string,side:string,team:string|null,outcome?:string|null}[],
+      totals:[] as {game:string,side:string,outcome?:string|null}[],guess:null as number|null
     }));
     if(entries.length){
       const ids=JSON.stringify(entries.map(sheet=>sheet.id));
@@ -258,8 +261,17 @@ export default {
         query('SELECT sheet,winning+losing AS total FROM score_guesses WHERE sheet IN (SELECT value FROM json_each(?))',ids).all()
       ]);
       const byId=new Map(entries.map(sheet=>[sheet.id,sheet]));
-      for(const {sheet,...pick} of teamPicks.results)byId.get(sheet)!.picks.push(pick);
-      for(const {sheet,...pick} of totalPicks.results)byId.get(sheet)!.totals.push(pick);
+      const games=grid?(await query('SELECT * FROM games').all()).results:[];
+      const byGame=new Map(games.map(game=>[game.id,game]));
+      const slots=bracketSlots(games);
+      for(const {sheet,...pick} of teamPicks.results){
+        if(grid)pick.outcome=comparisonOutcome(byGame.get(pick.game),{...pick,kind:'team'},slots);
+        byId.get(sheet)!.picks.push(pick);
+      }
+      for(const {sheet,...pick} of totalPicks.results){
+        if(grid)pick.outcome=comparisonOutcome(byGame.get(pick.game),{...pick,kind:'total'},slots);
+        byId.get(sheet)!.totals.push(pick);
+      }
       for(const guess of guesses.results)byId.get(guess.sheet)!.guess=guess.total;
     }
     return json({sheets,entries,released,unavailable:selected.length!==requested.length});
