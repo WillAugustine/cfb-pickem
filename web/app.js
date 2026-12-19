@@ -4,6 +4,7 @@ const pickStatus = document.querySelector('#pick-save-status');
 const path = location.pathname;
 const printRoute=path==='/sheets/print';
 const comparisonRoute=path==='/sheets/compare';
+const standingsGrid=path==='/standings'&&new URLSearchParams(location.search).get('view')==='grid';
 const printParams=printRoute?new URLSearchParams(location.search):null;
 const sections = ['Money Line', 'Over/Under', 'Spreads', 'College Football Playoffs'];
 const playoffSection=sections[3];
@@ -45,6 +46,10 @@ async function refresh(keepDrafts=false) {
     state.participants=(await response.json()).participants;
   }
   if(comparisonRoute&&state.user)await loadComparison();
+  if(standingsGrid&&state.user&&state.standingsReleased){
+    const response=await fetch('/api/sheet-comparison?all=1').catch(()=>null);
+    if(response?.ok)state.grid=(await response.json()).entries;
+  }
   if((path==='/standings'||comparisonRoute)&&state.sheetDeadline!=null&&!state.standingsReleased){
     clearTimeout(sheetLockTimer);
     const delay=Math.max(25,state.sheetDeadline-state.now+25);
@@ -236,41 +241,73 @@ async function loadComparison(){
   state.comparison=await response.json();
 }
 
-function comparisonTable(entries){
+function standingsPage(){
+  const views='<nav class="standings-views" aria-label="Standings view">'+
+    '<a href="/standings"'+(!standingsGrid?' aria-current="page"':'')+'>Standings</a>'+
+    '<a href="/standings?view=grid"'+(standingsGrid?' aria-current="page"':'')+'>Grid view</a></nav>';
+  const ranks=new Map(state.ranks.map(entry=>[entry.id,entry]));
+  const grid=state.grid?.slice().sort((a,b)=>(ranks.get(a.id)?.rank??Infinity)-(ranks.get(b.id)?.rank??Infinity));
+  return heading('Standings')+views+(!standingsGrid?board():
+    !grid?panel('Picks grid','<p>Could not load the picks grid. <a href="/standings?view=grid">Try again</a>.</p>'):
+    !grid.length?panel('Picks grid','<p>No sheets are available to compare yet.</p>'):comparisonTable(grid,ranks));
+}
+
+function comparisonTable(entries,ranks=null){
+  const grid=ranks!==null;
   if(!state.games.length)return panel('Pick comparison','<p>Pick comparison will be available once games are scheduled.</p>');
   const picks=entries.map(entry=>new Map(entry.picks.map(pick=>[pick.game,pick])));
-  const totals=entries.map(entry=>new Map(entry.totals.map(pick=>[pick.game,pick.side])));
+  const totals=entries.map(entry=>new Map(entry.totals.map(pick=>[pick.game,pick])));
+  const outcomes={correct:['✓','Correct'],incorrect:['×','Incorrect'],push:['–','Push'],eliminated:['⊘','Eliminated']};
   const groups=new Map(sections.map(section=>[section,[]]));
-  const gameRow=(label,detail,values)=>{
+  const gameRow=(label,detail,values,result=[])=>{
     const same=values.every(value=>value===values[0]);
     return '<tr data-comparison-row'+(same?' data-same':'')+'><th scope="row">'+esc(label)+
-      (detail?'<small>'+esc(detail)+'</small>':'')+'</th>'+values.map(value=>
-        '<td>'+(value!=null?esc(value):'<span class="muted">No pick</span>')+'</td>').join('')+'</tr>';
+      (detail?'<small>'+esc(detail)+'</small>':'')+'</th>'+values.map((value,index)=>{
+        const outcome=grid&&Object.hasOwn(outcomes,result[index])?result[index]:null;
+        return '<td'+(outcome?' class="grid-pick-'+outcome+'"':'')+'>'+
+          (outcome?'<span class="grid-pick-mark" role="img" aria-label="'+outcomes[outcome][1]+'">'+outcomes[outcome][0]+'</span> ':'')+
+          (value!=null?esc(value):'<span class="muted">No pick</span>')+'</td>';
+      }).join('')+'</tr>';
   };
   for(const game of state.games){
     if(!groups.has(game.section))groups.set(game.section,[]);
-    const matchup=[state.slots[game.id].away.actual,state.slots[game.id].home.actual].filter(Boolean).join(' vs. ');
+    const slots=state.slots[game.id];
+    const matchup=[slots.away.actual,slots.home.actual].filter(Boolean).join(' vs. ');
+    const score=grid&&game.away_score!=null&&game.home_score!=null?
+      [slots.away.actual+' '+game.away_score,slots.home.actual+' '+game.home_score].join(' – '):matchup;
     const values=picks.map(sheet=>{
       const pick=sheet.get(game.id);
       if(!pick)return null;
-      const team=pick.team||state.slots[game.id][pick.side].actual;
+      const team=pick.team||slots[pick.side].actual;
       if(!team||game.home_spread==null)return team||null;
       const spread=pick.side==='home'?game.home_spread:-game.home_spread;
       return team+(spread?' '+(spread>0?'+':'−')+Math.abs(spread):' (pick’em)');
     });
-    groups.get(game.section).push(gameRow(game.bowl,matchup,values));
+    groups.get(game.section).push(gameRow(game.bowl,score,values,picks.map(sheet=>sheet.get(game.id)?.outcome)));
     if(game.total_line!=null)groups.get(game.section).push(gameRow('Over/Under',game.total_line+' total points',
-      totals.map(sheet=>({over:'Over',under:'Under'})[sheet.get(game.id)]||null)));
+      totals.map(sheet=>({over:'Over',under:'Under'})[sheet.get(game.id)?.side]||null),
+      totals.map(sheet=>sheet.get(game.id)?.outcome)));
   }
   if(state.games.some(game=>game.championship))groups.get(playoffSection).push(gameRow('Championship tiebreaker','Combined points',
     entries.map(entry=>entry.guess==null?null:String(entry.guess))));
-  return '<section class="panel comparison-results"><div class="row"><h2>Pick comparison</h2>'+
-    '<label class="check-label"><input type="checkbox" data-compare-differences> Only differences</label></div>'+
-    '<p data-no-differences hidden>These sheets have the same picks.</p>'+
-    '<div class="comparison-scroll" tabindex="0" aria-label="Side-by-side pick comparison"><table class="comparison-table"><thead>'+
-    '<tr><th scope="col">Game or pick</th>'+entries.map(entry=>'<th scope="col">'+esc(entry.name)+
-      '<small>'+esc(entry.is_mine?'Your sheet':entry.owner)+'</small></th>').join('')+'</tr></thead>'+
-    [...groups].filter(([,rows])=>rows.length).map(([label,rows])=>'<tbody><tr class="comparison-section"><th scope="rowgroup" colspan="'+
+  const sectionsWithRows=[...groups].filter(([,rows])=>rows.length);
+  const filters=grid?'<label>Section <select data-grid-section><option value="">All sections</option>'+
+    sectionsWithRows.map(([label])=>'<option>'+esc(label)+'</option>').join('')+'</select></label>':'';
+  const legend=grid?'<p id="grid-scroll-help" class="muted">Scroll across to see all '+entries.length+' sheets.</p>'+
+    '<ul class="grid-pick-legend">'+Object.entries(outcomes).map(([outcome,[mark,label]])=>
+      '<li class="grid-pick-'+outcome+'">'+mark+' '+label+'</li>').join('')+'<li>Unmarked picks are pending.</li></ul>':'';
+  return '<section class="panel comparison-results'+(grid?' standings-grid-panel':'')+'"><div class="row"><h2>'+
+    (grid?'Picks grid':'Pick comparison')+'</h2><div class="grid-filters">'+filters+
+    '<label class="check-label"><input type="checkbox" data-compare-differences> Only differences</label></div></div>'+legend+
+    '<p data-no-differences role="status" hidden>No differing picks in this view.</p>'+
+    '<div class="comparison-scroll" tabindex="0" role="region" aria-label="Side-by-side pick comparison"'+
+    (grid?' aria-describedby="grid-scroll-help"':'')+'><table class="comparison-table"><thead>'+
+    '<tr><th scope="col">Game or pick</th>'+entries.map(entry=>{
+      const rank=ranks?.get(entry.id);
+      return '<th scope="col">'+esc(entry.name)+'<small>'+esc(entry.is_mine?'Your sheet':entry.owner)+'</small>'+
+        (rank?'<small>'+rank.points+' pts · '+rank.remaining+' left</small>':'')+'</th>';
+    }).join('')+'</tr></thead>'+
+    sectionsWithRows.map(([label,rows])=>'<tbody data-pick-section="'+esc(label)+'"><tr class="comparison-section"><th scope="rowgroup" colspan="'+
       (entries.length+1)+'">'+esc(label)+'</th></tr>'+rows.join('')+'</tbody>').join('')+'</table></div></section>';
 }
 
@@ -1031,7 +1068,7 @@ function render() {
   else if (path==='/login') location.replace('/sheets');
   else if (path==='/admin'||path==='/admin/bracket'||path==='/admin/participants') main.innerHTML=admin();
   else if (path==='/upcoming') main.innerHTML=upcomingPage();
-  else if (path==='/standings') main.innerHTML=heading('Standings')+board();
+  else if (path==='/standings') main.innerHTML=standingsPage();
   else if(comparisonRoute)main.innerHTML=comparisonPage();
   else {
     const bracketScroll=main.querySelector('.bracket-scroll')?.scrollLeft||0;
@@ -1269,15 +1306,18 @@ document.addEventListener('submit',event=>{
   mutate(form.dataset.op,data);
 });
 document.addEventListener('change',event=>{
-  if(event.target.hasAttribute('data-compare-differences')){
-    const showingDifferences=event.target.checked;
+  if(event.target.matches('[data-compare-differences], [data-grid-section]')){
+    const showingDifferences=main.querySelector('[data-compare-differences]').checked;
+    const section=main.querySelector('[data-grid-section]')?.value;
     const table=main.querySelector('.comparison-table');
+    let visible=false;
     for(const body of table.tBodies){
-      body.hidden=showingDifferences&&!body.querySelector('[data-comparison-row]:not([data-same])');
+      const filtered=Boolean(section&&body.dataset.pickSection!==section);
+      body.hidden=filtered||showingDifferences&&!body.querySelector('[data-comparison-row]:not([data-same])');
       body.querySelectorAll('[data-same]').forEach(row=>row.hidden=showingDifferences);
+      visible ||= !body.hidden;
     }
-    main.querySelector('[data-no-differences]').hidden=!showingDifferences||
-      Boolean(table.querySelector('[data-comparison-row]:not([data-same])'));
+    main.querySelector('[data-no-differences]').hidden=visible;
   }
   if(event.target.id==='print-sheet-select'&&event.target.value)
     location.assign('/sheets/print?sheet='+encodeURIComponent(event.target.value));

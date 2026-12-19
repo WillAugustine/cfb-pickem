@@ -53,6 +53,22 @@ function settledPick(game:Game,row:any,slots:ReturnType<typeof bracketSlots>){
     :game.winner===row.side)?2:0;
 }
 
+function playoffPickAlive(game:Game,team:string|null,slots:ReturnType<typeof bracketSlots>){
+  const matchup=slots.get(game.id)!;
+  return game.section!==playoffSection||!team||matchup.away.viable.includes(team)||matchup.home.viable.includes(team);
+}
+
+function comparisonOutcome(game:Game|undefined,pick:any,slots:ReturnType<typeof bracketSlots>){
+  if(!game)return null;
+  const points=settledPick(game,pick,slots);
+  if(points===null)return pick.kind==='team'&&!playoffPickAlive(game,pick.team,slots)?'eliminated':null;
+  if(points>0)return 'correct';
+  const {home_score:home,away_score:away}=game;
+  const push=home!==null&&away!==null&&(pick.kind==='total'?home+away===game.total_line:
+    game.home_spread!==null&&home-away+game.home_spread===0);
+  return push?'push':'incorrect';
+}
+
 function rankSheets(games: Game[], rows: any[], slots: ReturnType<typeof bracketSlots>) {
   const schedule = new Map(games.map(game=>[game.id,game]));
   const entries = new Map<string, {id:string,name:string,owner:string,points:number,remaining:number,error:number,rank:number,eligible:boolean,forFun:boolean}>();
@@ -69,10 +85,7 @@ function rankSheets(games: Game[], rows: any[], slots: ReturnType<typeof bracket
     const points=settledPick(game,row,slots);
     if(points!==null)entry.points+=points;
     else if(row.kind==='total')entry.remaining+=1;
-    else if(game.home_spread!==null||!game.winner&&(
-      game.section!==playoffSection||!row.team||
-      ['away','home'].some(side=>slots.get(game.id)![side as 'away'|'home'].viable.includes(row.team))
-    ))entry.remaining+=2;
+    else if(game.home_spread!==null||!game.winner&&playoffPickAlive(game,row.team,slots))entry.remaining+=2;
     if (row.actual_total !== null && row.guess_total !== null) {
       entry.error = Math.abs(row.actual_total-row.guess_total);
     }
