@@ -63,10 +63,56 @@ function comparisonOutcome(game:Game|undefined,pick:any,slots:ReturnType<typeof 
   const points=settledPick(game,pick,slots);
   if(points===null)return pick.kind==='team'&&!playoffPickAlive(game,pick.team,slots)?'eliminated':null;
   if(points>0)return 'correct';
+  return pickIsPush(game,pick.kind==='total')?'push':'incorrect';
+}
+
+function pickIsPush(game:Game,total:boolean){
   const {home_score:home,away_score:away}=game;
-  const push=home!==null&&away!==null&&(pick.kind==='total'?home+away===game.total_line:
+  return home!==null&&away!==null&&(total?home+away===game.total_line:
     game.home_spread!==null&&home-away+game.home_spread===0);
-  return push?'push':'incorrect';
+}
+
+function leaguePickHighlights(games:(Game&{bowl:string})[],rows:any[],slots:ReturnType<typeof bracketSlots>){
+  const byId=new Map(games.filter(game=>game.winner).map(game=>[game.id,game]));
+  const markets=new Map<string,{id:string,name:string,detail:string,kind:string,correct:number,picks:number,
+    firstCorrect?:{sheet:string,choice:string}}>();
+  const pointsBySheet=new Map<string,number>();
+  const gradedBySheet=new Map<string,{correct:number,total:number}>();
+  for(const row of rows){
+    const game=byId.get(row.game);
+    if(!game)continue;
+    const points=settledPick(game,row,slots);
+    if(points===null)continue;
+    pointsBySheet.set(row.sheet,(pointsBySheet.get(row.sheet)||0)+points);
+    if(pickIsPush(game,row.kind==='total'))continue;
+    const matchup=slots.get(game.id)!;
+    const away=matchup.away.actual||game.away,home=matchup.home.actual||game.home;
+    const kind=row.kind==='total'?'total':game.home_spread!==null?'spread':'winner';
+    const id=game.id+':'+kind;
+    let market=markets.get(id);
+    if(!market){
+      const result=game.away_score!==null&&game.home_score!==null?
+        away+' '+game.away_score+' – '+home+' '+game.home_score:away+' vs. '+home;
+      const detail=kind==='total'?result+' · Line '+game.total_line:result;
+      market={id,name:game.bowl+' '+kind,detail,kind,correct:0,picks:0};
+      markets.set(id,market);
+    }
+    market.picks++;
+    const accuracy=gradedBySheet.get(row.sheet)||{correct:0,total:0};
+    accuracy.total++;
+    if(points>0){
+      market.correct++;
+      accuracy.correct++;
+      if(market.correct===1){
+        const choice=row.kind==='total'?(row.side==='over'?'Over':'Under'):
+          row.team||(row.side==='away'?away:home);
+        market.firstCorrect={sheet:row.sheet,choice};
+      }
+    }
+    gradedBySheet.set(row.sheet,accuracy);
+  }
+  const orderedMarkets=[...markets.values()].sort((a,b)=>b.correct/b.picks-a.correct/a.picks);
+  return {orderedMarkets,pointsBySheet,gradedBySheet};
 }
 
 function rankSheets(games: Game[], rows: any[], slots: ReturnType<typeof bracketSlots>) {

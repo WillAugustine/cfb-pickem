@@ -49,7 +49,7 @@ export default {
   const url=new URL(request.url),path=url.pathname;
   if(!path.startsWith('/api/')){
     if(path==='/groups'||path==='/create')return Response.redirect(new URL('/sheets',url),302);
-    const key=['/','/login','/sheets','/sheets/print','/sheets/compare','/standings','/admin','/admin/bracket','/admin/participants','/upcoming'].includes(path)?'/':path;
+    const key=['/','/login','/sheets','/sheets/print','/sheets/compare','/standings','/statistics','/admin','/admin/bracket','/admin/participants','/upcoming'].includes(path)?'/':path;
     if(!Object.hasOwn(assets,key))return new Response('Page not found',{status:404});
     if(key==='/fonts/Graduate-Regular.ttf'){
       const bytes=Uint8Array.from(atob(assets[key]),char=>char.charCodeAt(0));
@@ -69,6 +69,47 @@ export default {
       s.payment_other,s.estimated_mail_date,s.paid_at FROM users u LEFT JOIN sheets s ON s.uid=u.id
       ORDER BY COALESCE(u.full_name,u.name) COLLATE NOCASE,u.id,s.name COLLATE NOCASE,s.id`).all();
     return json({participants:rows.results});
+  }
+  if(path==='/api/statistics'&&request.method==='GET'){
+    if(!user)fail('Sign in to see league statistics.',401);
+    const deadline=await query(`SELECT MIN(kickoff) AS kickoff FROM (${kickoffs})`).first();
+    if(deadline?.kickoff==null||now<deadline.kickoff)fail('Statistics open when all sheets lock.',403);
+    const [schedule,picks,ownSheets]=await Promise.all([
+      query('SELECT * FROM games ORDER BY kickoff,id').all(),
+      query(leaguePickRows,1,user.id).all(),
+      query('SELECT id,name FROM sheets WHERE uid=? ORDER BY name COLLATE NOCASE,id',user.id).all()
+    ]);
+    const games=schedule.results;
+    const slots=bracketSlots(games);
+    const ranks=rankSheets(games,picks.results,slots);
+    const ranked=ranks[0];
+    const {orderedMarkets,gradedBySheet}=leaguePickHighlights(games,picks.results,slots);
+    const markets=orderedMarkets.map(({firstCorrect,...market})=>market);
+    const bySheet=new Map(ranks.map(entry=>[entry.id,entry]));
+    const personal=ownSheets.results.map(sheet=>{
+      const entry=bySheet.get(sheet.id);
+      return {name:sheet.name,rank:entry?.rank??null,points:entry?.points??0,remaining:entry?.remaining??0,
+        behind:Math.max(0,(ranked?.points??0)-(entry?.points??0)),
+        accuracy:gradedBySheet.get(sheet.id)??{correct:0,total:0},
+        unique:orderedMarkets.filter(market=>market.picks>1&&market.correct===1&&market.firstCorrect?.sheet===sheet.id)
+          .map(market=>({name:market.name,detail:market.detail,choice:market.firstCorrect!.choice}))
+      };
+    });
+    const championship=games.find(game=>game.championship);
+    const champions=new Map<string,number>();
+    if(championship)for(const pick of picks.results){
+      if(pick.game!==championship.id||pick.kind!=='team'||!pick.team)continue;
+      champions.set(pick.team,(champions.get(pick.team)||0)+1);
+    }
+    return json({
+      finished:games.filter(game=>game.winner).length,scheduled:games.length,
+      sheets:ranks.length,markets,personal,
+      leaders:ranked?.points?ranks.filter(entry=>entry.rank===ranked.rank).map(entry=>({name:entry.name,points:entry.points})):[],
+      champions:[...champions].map(([team,count])=>({team,count,
+        status:championship.winner?(slots.get(championship.id)![championship.winner as 'away'|'home'].actual===team?'Champion':'Eliminated'):
+          playoffPickAlive(championship,team,slots)?'In contention':'Eliminated'
+      })).sort((a,b)=>b.count-a.count||a.team.localeCompare(b.team))
+    });
   }
   if(path==='/api/league-update'&&request.method==='GET'){
     if(!user?.admin)fail('Admin access required.',403);
@@ -91,25 +132,9 @@ export default {
     const eligible=ranks.filter(entry=>entry.eligible);
     const leaderboard=eligible.length?eligible:ranks;
     const leaders=leaderboard.filter(entry=>entry.rank===leaderboard[0]?.rank);
-    const recentById=new Map(changed.map(game=>[game.id,game]));
-    const markets=new Map<string,{name:string,correct:number,picks:number}>();
-    const pointsBySheet=new Map<string,number>();
-    for(const row of rows){
-      const game=recentById.get(row.game);
-      if(!game)continue;
-      const points=settledPick(game,row,slots);
-      if(points===null)continue;
-      pointsBySheet.set(row.sheet,(pointsBySheet.get(row.sheet)||0)+points);
-      const total=row.kind==='total';
-      if(total&&game.away_score+game.home_score===game.total_line||
-        !total&&game.home_spread!==null&&game.home_score-game.away_score+game.home_spread===0)continue;
-      const id=game.id+':'+(total?'total':'team');
-      const market=markets.get(id)||{name:game.bowl+(row.kind==='total'?' total':game.home_spread!==null?' spread':' winner'),correct:0,picks:0};
-      market.picks++;
-      if(points>0)market.correct++;
-      markets.set(id,market);
-    }
-    const orderedMarkets=[...markets.values()].sort((a,b)=>b.correct/b.picks-a.correct/a.picks);
+    const {orderedMarkets,pointsBySheet}=leaguePickHighlights(changed,rows,slots);
+    const emailMarket=(market:typeof orderedMarkets[number]|undefined)=>
+      market&&{name:market.name,correct:market.correct,picks:market.picks};
     const best=Math.max(0,...pointsBySheet.values());
     const topRecent=best?ranks.filter(entry=>pointsBySheet.get(entry.id)===best).map(entry=>entry.name):[];
     const next=games.find(game=>!game.winner&&game.kickoff>now);
@@ -119,7 +144,7 @@ export default {
       leaders:leaders.map(entry=>({name:entry.name,points:entry.points})),eligible:Boolean(eligible.length),
       changed:changed.map(game=>({name:game.bowl,away:slots.get(game.id)?.away.actual,home:slots.get(game.id)?.home.actual,
         awayScore:game.away_score,homeScore:game.home_score,winner:game.winner})),
-      safest:orderedMarkets[0],upset:orderedMarkets.length>1?orderedMarkets.at(-1):null,
+      safest:emailMarket(orderedMarkets[0]),upset:orderedMarkets.length>1?emailMarket(orderedMarkets.at(-1)):null,
       topRecent,best,next:next?{name:next.bowl,kickoff:next.kickoff}:null});
   }
   if(path==='/api/bracket-team'&&request.method==='GET'){
