@@ -579,3 +579,11 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
 .stats-sheet h3 { margin:0 0 .35rem; color:var(--pine) }
 .stats-sheet p { margin:0 0 .35rem }
 .stats-sheet h4 { margin:.65rem 0 .35rem }
+
+.email-preview {
+  border:1px solid var(--rule); border-radius:5px; margin-top:1rem;
+  padding:clamp(.75rem,3vw,1.4rem); background:#fff; overflow-wrap:anywhere;
+}
+.email-preview h1 { margin:0 0 1rem; color:var(--ink); font:750 1.3rem/1.3 system-ui,sans-serif }
+.email-preview h2 { margin:1.25rem 0 .5rem; color:var(--muted); font:700 1.1rem/1.3 system-ui,sans-serif }
+.email-preview p+p { margin-top:.8rem }

@@ -587,16 +587,26 @@ function emailUpdatePanel(){
     '<p class="muted gap" role="status" data-email-status></p><div data-email-draft></div></section>';
 }
 
+const emailHeadings=['Finals so far','New finals','Some stats for nerds like myself','What’s next'];
+const emailLabels=['Leading the pot','Leading the standings','Final pot standings','Final standings',
+  'Safest pick','Toughest pick','Most points since the last update','Most points since the start','Next game'];
+const emailHyphens=value=>value.replace(/[\u2010-\u2015\u2212]/g,'-');
+
 function emailUpdateText(data){
-  const season=data.season+'–'+String(data.season+1).slice(-2);
-  const subject=(!data.lastSent&&!data.snapshot.length?'Welcome to Bowl Pick’em':'Bowl Pick’em update')+' · '+season;
-  const names=list=>list.slice(0,4).join(', ')+(list.length>4?' and '+(list.length-4)+' more':'');
-  const stat=market=>market.name+' — '+market.correct+'/'+market.picks+' saved picks correct ('+
-    Math.round(100*market.correct/market.picks)+'%).';
+  const season=data.season+'-'+String(data.season+1).slice(-2);
+  const subject=season+' Bowl Pick’em '+(data.finished?'Final Update':data.lastSent?'Update':'Welcome Email');
+  const names=list=>{
+    const shown=list.slice(0,4);
+    if(list.length>4)return shown.join(', ')+' and '+(list.length-4)+' more';
+    return shown.length>1?shown.slice(0,-1).join(', ')+' and '+shown.at(-1):shown[0]||'';
+  };
+  const stat=market=>market.name+(market.detail?' ('+market.detail+')':'')+' - '+market.correct+'/'+market.picks+
+    ' picks correct ('+Math.round(100*market.correct/market.picks)+'%).';
   const {participants,sheets,paid}=data.league;
   const pot='$'+(paid*entryFee).toLocaleString('en-US');
-  const body=['Hey, everyone!',participants+' '+(participants===1?'person':'people')+', '+sheets+' '+
-    (sheets===1?'sheet':'sheets')+', and '+pot+' in the winner-takes-all pot from paid entries.'];
+  const intro=data.lastSent?'Here’s where things stand. ':'Welcome to Bowl Pick’em! ';
+  const body=[subject,'Hey, everyone!',intro+'We have '+participants+' '+(participants===1?'person':'people')+', '+sheets+' '+
+    (sheets===1?'sheet':'sheets')+', and '+pot+' in the winner-takes-all pot.'];
   if(!data.released){
     if(data.deadline)body.push('Make your picks by '+eastern.format(data.deadline)+'. Sheets lock at the first kickoff.');
     body.push('Each correct team pick is worth 2 points, and each correct Over/Under total is worth 1 point.');
@@ -605,30 +615,48 @@ function emailUpdateText(data){
       data.eligible?'Leading the pot: ':'Leading the standings: ')+names(data.leaders.map(entry=>entry.name))+
       ' with '+data.leaders[0].points+' points.');
     if(data.changed.length){
-      const results=data.changed.slice(-6).map(game=>game.name+' — '+
+      const results=data.changed.slice(-6).map(game=>game.name+' - '+
         (game.awayScore==null||game.homeScore==null?(game[game.winner]||'Winner')+' won':
           game.away+' '+game.awayScore+', '+game.home+' '+game.homeScore));
       if(data.changed.length>6)results.push('See standings for the other '+(data.changed.length-6)+' results.');
-      body.push((data.lastSent?'New or corrected finals since '+eastern.format(data.lastSent):'Finals so far')+':\n'+results.join('\n'));
+      body.push(data.lastSent?'New finals':'Finals so far',results.join('\n'));
       const highlights=[];
       if(data.safest)highlights.push('Safest pick: '+stat(data.safest));
-      if(data.upset&&data.upset.correct/data.upset.picks<data.safest.correct/data.safest.picks)
+      if(data.safest&&data.upset&&data.upset.correct/data.upset.picks<data.safest.correct/data.safest.picks)
         highlights.push('Toughest pick: '+stat(data.upset));
-      if(data.topRecent.length)highlights.push('Most points in this update: '+names(data.topRecent)+' earned '+data.best+' points.');
-      if(highlights.length)body.push(highlights.join('\n'));
+      if(data.topRecent.length)highlights.push((data.lastSent?'Most points since the last update: ':'Most points since the start: ')+
+        names(data.topRecent)+' earned '+data.best+' points.');
+      if(highlights.length)body.push('Some stats for nerds like myself',...highlights);
     }else if(data.lastSent)body.push('No new finals have been recorded since the last update.');
   }
-  if(data.next)body.push('Next up: '+data.next.name+' on '+eastern.format(data.next.kickoff)+'.');
-  body.push('Follow the standings at '+location.origin+'/standings and see upcoming games at '+location.origin+'/upcoming.',
+  if(data.next)body.push('What’s next','Next game: '+data.next.name+' on '+eastern.format(data.next.kickoff)+'.');
+  body.push('Standings: '+location.origin+'/standings\nUpcoming games: '+location.origin+'/upcoming',
     (data.finished?'Thanks for playing!':'Good luck, and reach out if you have any questions.')+'\nWill');
-  return {subject,body:body.join('\n\n')};
+  return {subject,body:emailHyphens(body.join('\n\n'))};
+}
+
+function formattedEmailBody(body){
+  return body.trim().split(/\n\s*\n/).map((block,index)=>{
+    if(index===0)return '<h1>'+esc(block)+'</h1>';
+    if(emailHeadings.includes(block))return '<h2>'+esc(block)+'</h2>';
+    return '<p>'+block.split('\n').map(line=>{
+      const colon=line.indexOf(':');
+      const label=line.slice(0,colon);
+      const value=line.slice(colon+1).trim();
+      if((label==='Standings'||label==='Upcoming games')&&/^https?:\/\/[^\s]+$/.test(value))
+        return '<a href="'+esc(value)+'">'+esc(label)+'</a>';
+      return emailLabels.includes(label)?'<strong>'+esc(label)+':</strong> '+esc(value):esc(line);
+    }).join('<br>')+'</p>';
+  }).join('');
 }
 
 let emailDraft;
 function updateEmailLink(panel){
   const draft=panel.querySelector('[data-email-draft]');
   const subject=draft.querySelector('[data-email-subject]').value;
-  const body=draft.querySelector('[data-email-body]').value.replace(/\r?\n/g,'\r\n');
+  const text=draft.querySelector('[data-email-body]').value;
+  draft.querySelector('[data-email-preview]').innerHTML=formattedEmailBody(text);
+  const body=text.replace(/\r?\n/g,'\r\n');
   const recipients=emailDraft.recipients.map(address=>encodeURIComponent(address)).join(',');
   const link=draft.querySelector('[data-email-open]');
   if(link)link.href='mailto:?bcc='+recipients+'&subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
@@ -640,31 +668,42 @@ async function generateEmailUpdate(button){
   button.disabled=true;
   status.textContent='Generating update…';
   try{
-    const [response,accounts]=await Promise.all([fetch('/api/league-update'),fetch('/api/participants')]);
+    const response=await fetch('/api/league-update');
     const data=await response.json();
     if(!response.ok)throw Error(data.error||'Could not generate the draft.');
-    if(!accounts.ok)throw Error('Could not load recipient addresses.');
-    const {participants}=await accounts.json();
-    const addresses=new Map();
-    for(const entry of participants){
-      const email=entry.email?.trim();
-      if(email&&/^[^\s,;<>@]+@[^\s,;<>@]+\.[^\s,;<>@]+$/.test(email))
-        addresses.set(email.toLowerCase(),email);
-    }
-    emailDraft={snapshot:data.snapshot,lastSent:data.lastSent,recipients:[...addresses.values()]};
+    emailDraft={snapshot:data.snapshot,lastSent:data.lastSent,recipients:data.recipients};
+    const count=emailDraft.recipients.length;
     const draft=emailUpdateText(data);
     panel.querySelector('[data-email-draft]').innerHTML=
       '<label>BCC <input readonly data-email-bcc value="'+esc(emailDraft.recipients.join(', '))+'"></label>'+
       '<label>Subject <input data-email-subject value="'+esc(draft.subject)+'"></label>'+
-      '<label>Message <textarea data-email-body rows="14">'+esc(draft.body)+'</textarea></label>'+
-      '<div class="tools gap">'+(addresses.size?'<a class="button" data-email-open>Open email draft</a>'+
-        '<button type="button" class="secondary" data-action="mark-update-sent">Mark as sent</button>':'')+'</div>'+
-      (addresses.size?'<p class="muted">If your email app doesn’t open, copy the BCC, subject, and message into a new email. Mark the update as sent after you send it.</p>':'');
+      '<div class="email-preview" data-email-preview></div>'+
+      '<details class="gap"><summary>Edit message</summary><label>Message <textarea data-email-body rows="14">'+esc(draft.body)+'</textarea></label></details>'+
+      '<div class="tools gap">'+(count?'<a class="button" data-email-open>Open email draft</a>':'')+
+        '<button type="button" class="secondary" data-action="copy-formatted-update">Copy formatted message</button>'+
+        (count?'<button type="button" class="secondary" data-action="mark-update-sent">Mark as sent</button>':'')+'</div>'+
+      '<p class="muted">Open email draft fills in BCC, subject, and a plain-text message. To keep the headings and bold text, copy the formatted message here and paste it over the body in your mail app. Mark the update as sent after sending.</p>'+
+      '<p class="muted" role="status" data-email-copy-status></p>';
     updateEmailLink(panel);
-    status.textContent=addresses.size?addresses.size+' unique BCC '+(addresses.size===1?'address.':'addresses.')+
-      (data.lastSent?' Last sent '+eastern.format(data.lastSent)+'.':''):'No accounts have a usable email address.';
+    status.textContent=count?count+' participant '+(count===1?'address.':'addresses.')+
+      (data.lastSent?' Last sent '+eastern.format(data.lastSent)+'.':''):'No participants have a usable email address.';
   }catch(error){status.textContent=error.message}
   finally{button.disabled=false}
+}
+
+async function copyFormattedUpdate(button){
+  const draft=button.closest('[data-email-draft]');
+  const plain=draft.querySelector('[data-email-body]').value;
+  const status=draft.querySelector('[data-email-copy-status]');
+  try{
+    await navigator.clipboard.write([new ClipboardItem({
+      'text/html':new Blob([formattedEmailBody(plain)],{type:'text/html'}),
+      'text/plain':new Blob([plain],{type:'text/plain'})
+    })]);
+    status.textContent='Formatted message copied. Paste it into your email draft.';
+  }catch{
+    status.textContent='Formatted copy is unavailable in this browser. Select and copy the preview above.';
+  }
 }
 
 async function markEmailUpdateSent(button){
@@ -1397,6 +1436,7 @@ document.addEventListener('click',event=>{
   const button=event.target.closest('button');
   if(!button) return;
   if(button.dataset.action==='generate-update')generateEmailUpdate(button);
+  if(button.dataset.action==='copy-formatted-update')copyFormattedUpdate(button);
   if(button.dataset.action==='mark-update-sent')markEmailUpdateSent(button);
   if(button.dataset.paymentSheet)
     mutate('participant-payment',{sheet:button.dataset.paymentSheet,paid:button.dataset.paid==='true'});

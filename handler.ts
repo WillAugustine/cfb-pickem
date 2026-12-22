@@ -113,12 +113,18 @@ export default {
   }
   if(path==='/api/league-update'&&request.method==='GET'){
     if(!user?.admin)fail('Admin access required.',403);
-    const [schedule,league,last,previousLock]=await Promise.all([
+    const [schedule,league,last,previousLock,contacts]=await Promise.all([
       query('SELECT * FROM games ORDER BY kickoff,id').all(),
       query(`SELECT COUNT(*) AS sheets,COUNT(DISTINCT uid) AS participants,
         COUNT(CASE WHEN paid_at IS NOT NULL AND payment_method IS NOT 'fun' THEN 1 END) AS paid FROM sheets`).first(),
       query('SELECT sent_at,results FROM league_email_updates WHERE id=1').first(),
-      query(`SELECT MIN(kickoff) AS kickoff FROM (${kickoffs})`).first()
+      query(`SELECT MIN(kickoff) AS kickoff FROM (${kickoffs})`).first(),
+      query(`SELECT u.email FROM users u WHERE u.email IS NOT NULL AND EXISTS (
+        SELECT 1 FROM sheets s WHERE s.uid=u.id AND (
+          EXISTS (SELECT 1 FROM sheet_picks p WHERE p.sheet=s.id) OR
+          EXISTS (SELECT 1 FROM total_picks p WHERE p.sheet=s.id)
+        )
+      ) ORDER BY u.name COLLATE NOCASE,u.id`).all()
     ]);
     const games=schedule.results;
     const released=previousLock?.kickoff!=null&&now>=previousLock.kickoff;
@@ -134,11 +140,16 @@ export default {
     const leaders=leaderboard.filter(entry=>entry.rank===leaderboard[0]?.rank);
     const {orderedMarkets,pointsBySheet}=leaguePickHighlights(changed,rows,slots);
     const emailMarket=(market:typeof orderedMarkets[number]|undefined)=>
-      market&&{name:market.name,correct:market.correct,picks:market.picks};
+      market&&{name:market.name,detail:market.detail,correct:market.correct,picks:market.picks};
     const best=Math.max(0,...pointsBySheet.values());
     const topRecent=best?ranks.filter(entry=>pointsBySheet.get(entry.id)===best).map(entry=>entry.name):[];
     const next=games.find(game=>!game.winner&&game.kickoff>now);
-    return json({league,released,deadline:previousLock?.kickoff??null,lastSent:last?.sent_at??null,
+    const recipients=new Map<string,string>();
+    for(const contact of contacts.results){
+      const email=contact.email.trim();
+      if(/^[^\s,;<>@]+@[^\s,;<>@]+\.[^\s,;<>@]+$/.test(email))recipients.set(email.toLowerCase(),email);
+    }
+    return json({league,recipients:[...recipients.values()],released,deadline:previousLock?.kickoff??null,lastSent:last?.sent_at??null,
       season:seasonForDay(new Date(games[0]?.kickoff??now).toISOString().slice(0,10)),
       snapshot:finals.map(signature),finished:games.length>0&&finals.length===games.length,
       leaders:leaders.map(entry=>({name:entry.name,points:entry.points})),eligible:Boolean(eligible.length),
