@@ -11,12 +11,12 @@ const printParams=printRoute?new URLSearchParams(location.search):null;
 const sections = ['Money Line', 'Over/Under', 'Spreads', 'College Football Playoffs'];
 const playoffSection=sections[3];
 const entryFee=20;
-const eastern = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/New_York', timeZoneName: 'short',
+const localDateTime = new Intl.DateTimeFormat('en-US', {
+  timeZoneName: 'short',
   month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit'
 });
 const bracketKickoff=new Intl.DateTimeFormat('en-US',{
-  timeZone:'America/New_York',weekday:'short',month:'short',day:'numeric',
+  weekday:'short',month:'short',day:'numeric',
   hour:'numeric',minute:'2-digit',timeZoneName:'short'
 });
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char =>
@@ -153,7 +153,7 @@ function matchup(game, interactive, showPicks=interactive, sheetView=false) {
     const shared=[game.location,game.watch_on?'Watch on '+game.watch_on:''].filter(Boolean);
     const missing=state.sheet?[!pick?'Team pick missing':'',game.total_line!=null&&!totalPick?'Total pick missing':''].filter(Boolean):[];
     return '<article class="game sheet-matchup"><div class="sheet-matchup-header"><h4>'+esc(game.bowl)+
-      ' <span>('+esc(eastern.format(game.kickoff))+')</span></h4>'+
+      ' <span>('+esc(localDateTime.format(game.kickoff))+')</span></h4>'+
       (shared.length?'<small>'+shared.map(esc).join(' · ')+'</small>':'')+
       (missing.length?'<span class="pick-warning noprint">'+missing.join(' · ')+'</span>':'')+
       (game.winner?'<span class="tag noprint">'+esc(finalScoreLabel(game))+'</span>':'')+'</div>'+
@@ -163,7 +163,7 @@ function matchup(game, interactive, showPicks=interactive, sheetView=false) {
   }
   return '<article class="game"><div class="row"><h4>'+esc(game.bowl)+'</h4>'+
     '<span class="tag noprint">'+(game.winner?'Final':locked?'Locked':'Open')+'</span></div>'+
-    '<small>'+esc(eastern.format(game.kickoff))+(game.location?' · '+esc(game.location):'')+
+    '<small>'+esc(localDateTime.format(game.kickoff))+(game.location?' · '+esc(game.location):'')+
     (game.watch_on?' · Watch on '+esc(game.watch_on):'')+'</small><div class="choices">'+teams+'</div>'+total+'</article>';
 }
 
@@ -194,7 +194,7 @@ function leagueSummary(){
 
 function standingsReleaseNote(){
   return state.sheetDeadline==null?'Standings and other players’ sheets will be available once all sheets lock. The lock time is still to be announced.':
-    'Standings and other players’ sheets will be available when all sheets lock at '+esc(eastern.format(state.sheetDeadline))+'.';
+    'Standings and other players’ sheets will be available when all sheets lock at '+esc(localDateTime.format(state.sheetDeadline))+'.';
 }
 
 function board(preview=false) {
@@ -507,7 +507,7 @@ function lineupGame(game,bracket){
   const status=game.winner?'Final':game.kickoff<=Date.now()?'Awaiting result':'Scheduled';
   return '<article class="lineup-game" id="lineup-'+esc(game.id)+'"><div class="row"><div><h4>'+esc(game.bowl)+'</h4><strong>'+
     esc(teams)+'</strong></div><span class="tag">'+status+'</span></div><p>'+
-    esc(eastern.format(game.kickoff))+'</p>'+(meta.length?'<small>'+meta.map(esc).join(' · ')+'</small>':'')+
+    esc(localDateTime.format(game.kickoff))+'</p>'+(meta.length?'<small>'+meta.map(esc).join(' · ')+'</small>':'')+
     '<details><summary>Edit game</summary>'+draftForm(game,bracket)+
     '</details><button type="button" class="secondary remove-lineup" data-remove-game="'+esc(game.id)+'">Remove game</button></article>';
 }
@@ -608,7 +608,7 @@ function emailUpdateText(data){
   const body=[subject,'Hey, everyone!',intro+'We have '+participants+' '+(participants===1?'person':'people')+', '+sheets+' '+
     (sheets===1?'sheet':'sheets')+', and '+pot+' in the winner-takes-all pot.'];
   if(!data.released){
-    if(data.deadline)body.push('Make your picks by '+eastern.format(data.deadline)+'. Sheets lock at the first kickoff.');
+    if(data.deadline)body.push('Make your picks by '+localDateTime.format(data.deadline)+'. Sheets lock at the first kickoff.');
     body.push('Each correct team pick is worth 2 points, and each correct Over/Under total is worth 1 point.');
   }else{
     if(data.leaders.length)body.push((data.finished?(data.eligible?'Final pot standings: ':'Final standings: '):
@@ -629,7 +629,7 @@ function emailUpdateText(data){
       if(highlights.length)body.push('Some stats for nerds like myself',...highlights);
     }else if(data.lastSent)body.push('No new finals have been recorded since the last update.');
   }
-  if(data.next)body.push('What’s next','Next game: '+data.next.name+' on '+eastern.format(data.next.kickoff)+'.');
+  if(data.next)body.push('What’s next','Next game: '+data.next.name+' on '+localDateTime.format(data.next.kickoff)+'.');
   body.push('Standings: '+location.origin+'/standings\nUpcoming games: '+location.origin+'/upcoming',
     (data.finished?'Thanks for playing!':'Good luck, and reach out if you have any questions.')+'\nWill');
   return {subject,body:emailHyphens(body.join('\n\n'))};
@@ -686,7 +686,7 @@ async function generateEmailUpdate(button){
       '<p class="muted" role="status" data-email-copy-status></p>';
     updateEmailLink(panel);
     status.textContent=count?count+' participant '+(count===1?'address.':'addresses.')+
-      (data.lastSent?' Last sent '+eastern.format(data.lastSent)+'.':''):'No participants have a usable email address.';
+      (data.lastSent?' Last sent '+localDateTime.format(data.lastSent)+'.':''):'No participants have a usable email address.';
   }catch(error){status.textContent=error.message}
   finally{button.disabled=false}
 }
@@ -719,7 +719,7 @@ async function markEmailUpdateSent(button){
     if(!response.ok)throw Error(data.error||'Could not mark the update as sent.');
     panel.querySelector('[data-email-draft]').replaceChildren();
     emailDraft=null;
-    status.textContent='Update marked sent at '+eastern.format(data.sentAt)+'.';
+    status.textContent='Update marked sent at '+localDateTime.format(data.sentAt)+'.';
   }catch(error){status.textContent=error.message;button.disabled=false}
 }
 
@@ -816,8 +816,8 @@ function sheetsPage(){
     (sheet?'<a class="button secondary" target="_blank" rel="noopener" data-print-saved href="/sheets/print?sheet='+encodeURIComponent(sheet.id)+'">Print saved sheet</a>'+
       '<a class="button secondary" data-compare-link href="/sheets/compare?sheet='+encodeURIComponent(sheet.id)+'">Compare sheets</a>':'')+'</div>';
   const banner='<div class="sheet-deadline noprint" role="status"><strong>'+
-    (sheetDeadline==null?'Sheet deadline pending':locked?'All sheets locked at '+esc(eastern.format(sheetDeadline)):
-      'All sheets lock at '+esc(eastern.format(sheetDeadline)))+'</strong><p>'+
+    (sheetDeadline==null?'Sheet deadline pending':locked?'All sheets locked at '+esc(localDateTime.format(sheetDeadline)):
+      'All sheets lock at '+esc(localDateTime.format(sheetDeadline)))+'</strong><p>'+
     (sheetDeadline==null?'The first scheduled kickoff sets the deadline for every sheet.':
       locked?'You can still view and print your picks.':'Finish all your picks before the first kickoff.')+'</p></div>';
   const manager='<section class="panel sheet-setup noprint"><div class="row"><h2>Your sheets</h2>'+
@@ -893,7 +893,7 @@ function playoffBracket(interactive,paper=null, sheetPicks=state.picks){
         (bye?'<div class="paper-bracket-bye">'+entry(next[bye],false)+'</div>':'');
       return '<article class="bracket-matchup paper-bracket-entry" aria-label="'+esc(game.bowl)+'" data-column="'+
         (column+1)+'" data-row="'+(row+2)+'"><div>'+rows+'</div><small class="paper-bracket-time">'+
-        esc(eastern.format(game.kickoff))+'</small></article>';
+        esc(localDateTime.format(game.kickoff))+'</small></article>';
     }
     const picks=['away','home'].map(side=>{
       const feeder=game[side+'_source'];
@@ -961,7 +961,7 @@ function paperMatchup(game,saved,teamPicks,totalPicks){
     return '<span>'+(picked?'<mark class="paper-marked">'+label+'</mark>':label)+'</span>';
   }).join('');
   const shared=[game.location,game.watch_on?'Watch on '+game.watch_on:''].filter(Boolean);
-  return '<article class="paper-game"><h3>'+esc(game.bowl)+' ('+esc(eastern.format(game.kickoff))+')</h3>'+
+  return '<article class="paper-game"><h3>'+esc(game.bowl)+' ('+esc(localDateTime.format(game.kickoff))+')</h3>'+
     (shared.length?'<p class="paper-game-meta">'+shared.map(esc).join(' · ')+'</p>':'')+
     '<div class="paper-matchup'+(total!=null?' paper-has-total':'')+'">'+team('away')+
     '<strong class="paper-versus">vs.</strong>'+team('home')+
@@ -1078,7 +1078,7 @@ function desiredOutcome(game) {
 }
 
 const liveUpdateTime=new Intl.DateTimeFormat('en-US',{
-  timeZone:'America/New_York',hour:'numeric',minute:'2-digit',timeZoneName:'short'
+  hour:'numeric',minute:'2-digit',timeZoneName:'short'
 });
 
 function upcomingPage() {
@@ -1100,7 +1100,7 @@ function upcomingPage() {
       live.possession?'Possession: '+live.possession:'',
       'As of '+liveUpdateTime.format(live.updatedAt)
     ].filter(Boolean).map(esc).join(' · '):'';
-    const meta=[eastern.format(game.kickoff),game.location,game.watch_on?'Watch on '+game.watch_on:''].filter(Boolean);
+    const meta=[localDateTime.format(game.kickoff),game.location,game.watch_on?'Watch on '+game.watch_on:''].filter(Boolean);
     groups[group].push('<article class="panel upcoming-card"><h3>'+esc(game.bowl)+'</h3>'+
       '<p class="upcoming-matchup">'+esc(title)+'</p><p class="muted">'+meta.map(esc).join(' · ')+'</p>'+
       (progress?'<p class="live-game-progress">'+progress+'</p>':
@@ -1120,12 +1120,12 @@ function home() {
   const upcoming=pending.find(game=>game.kickoff>state.now);
   const matchupLabel=game=>['away','home'].map(side=>state.slots[game.id]?.[side]?.actual||game[side]||'TBD').join(' vs. ');
   const details=game=>[game.location,game.watch_on?'Watch on '+game.watch_on:''].filter(Boolean).map(esc).join(' · ');
-  const kickoffTime=game=>'<time datetime="'+new Date(game.kickoff).toISOString()+'">'+esc(eastern.format(game.kickoff))+'</time>';
+  const kickoffTime=game=>'<time datetime="'+new Date(game.kickoff).toISOString()+'">'+esc(localDateTime.format(game.kickoff))+'</time>';
   const kickoff=upcoming?'<h2>'+esc(upcoming.bowl)+'</h2><p>'+esc(matchupLabel(upcoming))+'</p>'+
     kickoffTime(upcoming)+(details(upcoming)?'<small>'+details(upcoming)+'</small>':''):
     '<h2>'+(!state.games.length?'Schedule pending':'No upcoming kickoffs')+'</h2>';
   const deadline=state.sheetDeadline==null?'':'<p class="home-deadline">'+(sheetsLocked()?'Sheets locked':'Picks lock')+
-    ' · '+esc(eastern.format(state.sheetDeadline))+'</p>';
+    ' · '+esc(localDateTime.format(state.sheetDeadline))+'</p>';
   const cards=pending.slice(0,6).map(game=>'<article class="home-game">'+kickoffTime(game)+
     '<h3>'+esc(game.bowl)+'</h3><p>'+esc(matchupLabel(game))+'</p>'+
     (details(game)?'<small>'+details(game)+'</small>':'')+
@@ -1617,7 +1617,7 @@ async function cfbdRequest(path){
 function seasonResults(){
   if(!cfbdGames)return '';
   return cfbdGames.map((game,index)=>'<div class="import-row"><span>'+esc(game.bowl)+
-        ' · '+esc(game.kickoff?eastern.format(game.kickoff):'Kickoff TBD')+'</span><button type="button" data-cfbd-index="'+
+        ' · '+esc(game.kickoff?localDateTime.format(game.kickoff):'Kickoff TBD')+'</span><button type="button" data-cfbd-index="'+
         index+'">Use in form</button></div>').join('')||'No bowl games were returned for that season.';
 }
 async function showCfbd(action){
@@ -1646,7 +1646,7 @@ async function showCfbd(action){
       const label=slot=>slot.source?'Winner of '+(byId.get(slot.source)||slot.source):
         (slot.seed?'#'+slot.seed+' ':'')+(slot.school||'TBD');
       rounds.get(game.round).push('<li><strong>'+esc(game.bowl)+'</strong> · '+game.slots.map(slot=>esc(label(slot))).join(' vs ')+
-        (game.kickoff?' · '+esc(eastern.format(game.kickoff)):'')+'</li>');
+        (game.kickoff?' · '+esc(localDateTime.format(game.kickoff)):'')+'</li>');
     }
     cfpPreview=data.canSave?{year,revision:data.revision,sample:data.sample}:null;
     output.innerHTML=(data.sample?'<p>2025–26 example · '+(cfpPreview?'kickoffs shifted one year for testing':'historical preview only')+'</p>':'')+
