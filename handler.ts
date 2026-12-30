@@ -88,7 +88,7 @@ export default {
     const bySheet=new Map(ranks.map(entry=>[entry.id,entry]));
     const personal=ownSheets.results.map(sheet=>{
       const entry=bySheet.get(sheet.id);
-      return {name:sheet.name,rank:entry?.rank??null,points:entry?.points??0,remaining:entry?.remaining??0,
+      return {id:sheet.id,name:sheet.name,rank:entry?.rank??null,points:entry?.points??0,remaining:entry?.remaining??0,
         behind:Math.max(0,(ranked?.points??0)-(entry?.points??0)),
         accuracy:gradedBySheet.get(sheet.id)??{correct:0,total:0},
         unique:orderedMarkets.filter(market=>market.picks>1&&market.correct===1&&market.firstCorrect?.sheet===sheet.id)
@@ -101,9 +101,18 @@ export default {
       if(pick.game!==championship.id||pick.kind!=='team'||!pick.team)continue;
       champions.set(pick.team,(champions.get(pick.team)||0)+1);
     }
+    const forecast=new Map(ranks.filter(entry=>entry.eligible).map(({id,points,remaining,eligible})=>
+      [id,{id,points,remaining,eligible,guess:null as number|null,picks:[] as
+        {game:string,side:string,kind:string,team:string|null}[]}]));
+    for(const pick of picks.results){
+      const entry=forecast.get(pick.sheet);
+      if(!entry)continue;
+      entry.guess=pick.guess_total;
+      entry.picks.push({game:pick.game,side:pick.side,kind:pick.kind,team:pick.team});
+    }
     return json({
       finished:games.filter(game=>game.winner).length,scheduled:games.length,
-      sheets:ranks.length,markets,personal,
+      sheets:ranks.length,markets,personal,forecast:[...forecast.values()],
       leaders:ranked?.points?ranks.filter(entry=>entry.rank===ranked.rank).map(entry=>({name:entry.name,points:entry.points})):[],
       champions:[...champions].map(([team,count])=>({team,count,
         status:championship.winner?(slots.get(championship.id)![championship.winner as 'away'|'home'].actual===team?'Champion':'Eliminated'):
