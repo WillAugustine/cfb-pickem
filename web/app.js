@@ -1,3 +1,4 @@
+import {bracketOutlook,leagueOutlook} from './outlook.js';
 const main = document.querySelector('#main');
 const status = document.querySelector('#status');
 const pickStatus = document.querySelector('#pick-save-status');
@@ -247,11 +248,45 @@ async function loadComparison(){
   state.comparison=await response.json();
 }
 
+function winForecast(sheet,result){
+  if(!result)return '<p class="muted">This sheet isn’t in the paid pot standings.</p>';
+  const {impossible,clinched,tied,estimate,requirements,example,leader,exact,scoreRanges}=result;
+  const percent=impossible?'0%':clinched?'100%':estimate<.01?'<1%':estimate>.99?'>99%':Math.round(estimate*100)+'%';
+  let detail='';
+  if(impossible)detail='<p>'+ (tied?'Can still tie for first.':'This sheet can no longer finish first.')+'</p>';
+  else if(clinched)detail='<p>This sheet has clinched the pot.</p>';
+  else{
+    const needed=Math.max(0,leader-sheet.points);
+    if(needed&&!exact)detail+='<p>Needs at least '+needed+' more '+(needed===1?'point':'points')+' to reach the current leader’s score.</p>';
+    if(requirements.length){
+      detail+='<h4>What needs to happen</h4><ul>'+requirements.map(item=>
+        '<li>'+esc(item.label)+'<small>'+esc(item.game)+'</small></li>').join('')+'</ul>';
+    }
+    if(scoreRanges.length){
+      const ranges=[];
+      for(const {from,to} of scoreRanges){
+        const last=ranges.at(-1);
+        if(last&&last.to+1===from)last.to=to;
+        else ranges.push({from,to});
+      }
+      detail+='<p>Championship total needed: '+esc(ranges.map(({from,to})=>from===to?String(from):from+'-'+to).join(' or '))+' points.</p>';
+    }
+    if(example&&example.path.length&&example.path.length<=6&&requirements.length<example.path.length){
+      detail+='<details><summary>One way to win</summary><ul>'+example.path.map(item=>
+        '<li>'+esc(item.label)+'<small>'+esc(item.game.bowl)+'</small></li>').join('')+'</ul>'+
+        (scoreRanges.length&&example.total.from!=null?'<p>Championship total: '+esc(example.total.from===example.total.to?
+          String(example.total.from):example.total.from+'-'+example.total.to)+' points.</p>':'')+'</details>';
+    }
+  }
+  return '<div class="win-forecast"><p><strong>'+esc(percent)+'</strong> estimated win chance</p>'+detail+'</div>';
+}
+
 function standingsStatisticsPanel(){
   if(!state.standingsReleased)return panel('League statistics','<p>'+standingsReleaseNote()+'</p>');
   const stats=state.statistics;
   if(!stats)return panel('League statistics','<p>Could not load statistics. <a href="/standings?view=statistics">Try again</a>.</p>');
-  const {finished,scheduled,sheets,markets,leaders,champions,personal}=stats;
+  const {finished,scheduled,sheets,markets,leaders,champions,personal,forecast}=stats;
+  const outlook=leagueOutlook(state.games,forecast);
   const share=(correct,total)=>Math.round(100*correct/total)+'%';
   const correct=markets.reduce((sum,market)=>sum+market.correct,0);
   const graded=markets.reduce((sum,market)=>sum+market.picks,0);
@@ -283,14 +318,14 @@ function standingsStatisticsPanel(){
       '<li><strong>'+esc(pick.choice)+'</strong><small>'+esc(pick.name)+' · '+esc(pick.detail)+'</small></li>').join('')+'</ul>':
       '<p class="muted">This sheet hasn’t been the only one to get a pick right yet.</p>';
     return '<article class="panel stats-card stats-sheet"><h3>'+esc(sheet.name)+'</h3><p>'+esc(comparison)+'</p>'+
-      '<p>'+sheet.points+' points · '+sheet.remaining+' points left</p><p>'+esc(accuracyText)+'</p>'+unique+'</article>';
+      '<p>'+sheet.points+' points · '+sheet.remaining+' points left</p><p>'+esc(accuracyText)+'</p>'+winForecast(sheet,outlook.get(sheet.id))+unique+'</article>';
   }).join('');
   const personalSection='<section class="stats-personal"><h2>Your statistics</h2>'+
     (personalCards?'<div class="stats-breakdowns">'+personalCards+'</div>':'<p class="muted">You don’t have any pick sheets.</p>')+'</section>';
   const breakdown=card('Pick breakdown',markets.length?'<ul>'+markets.map(market=>'<li>'+pickResult(market)+'</li>').join('')+'</ul>':
     '<p>Pick results will appear as games go final.</p>');
   return counts+personalSection+highlights+'<div class="stats-breakdowns">'+breakdown+championSection+'</div>'+
-    '<p class="muted stats-note">Accuracy uses settled picks from all sheets. Missing picks and pushes are excluded.</p>';
+    '<p class="muted stats-note">Accuracy uses settled picks and excludes pushes. Win chances estimate an outright pot win after the championship tiebreaker, using possible results and submitted picks without betting odds.</p>';
 }
 
 function standingsPage(){
@@ -1060,21 +1095,39 @@ async function showTeamInfo(gameId,side){
   }catch{target.textContent='Recent results and scoring averages could not be loaded.'}
 }
 
-function desiredOutcome(game) {
+function desiredOutcome(game,bracket){
   const pick=state.picks.find(entry=>entry.game===game.id);
   const total=state.totals.find(entry=>entry.game===game.id);
-  const wishes=[];
-  if(pick){
-    const slot=state.slots[game.id][pick.side];
-    const team=pick.team||slot.actual||game[pick.side]||'your team';
-    if(game.home_spread!==null){
-      const line=pick.side==='home'?game.home_spread:-game.home_spread;
-      wishes.push(line<0?'You want '+team+' to win by at least '+Math.floor(-line+1)+' points.':
-        'You want '+team+' to lose by fewer than '+Math.ceil(line)+' points or win.');
-    }else wishes.push('You want '+team+' to win.');
+  const slots=state.slots[game.id];
+  const team=pick&&(pick.team||slots[pick.side].actual||game[pick.side]);
+  const remaining=bracket.get(game.id);
+  const best=remaining?.size>1?Math.max(...remaining.values()):0;
+  const favored=best&&[...remaining].filter(([,points])=>points===best).map(([name])=>name);
+  let outcome='';
+  if(favored&&favored.length<remaining.size){
+    const detail=team&&!favored.includes(team)?'You picked '+team+'. ':'';
+    outcome='<strong class="wish-outcome">'+esc(favored.join(' or ')+' wins')+'</strong>'+
+      '<p>'+esc(detail+'Best for your bracket across the remaining rounds.')+'</p>';
+  }else if(team&&game.section===playoffSection&&!slots[pick.side].viable.includes(team)&&
+    !slots[pick.side==='away'?'home':'away'].viable.includes(team)){
+    outcome='<p>'+esc('You picked '+team+', which has been eliminated.')+'</p>';
+  }else if(team){
+    const line=game.home_spread===null?0:(pick.side==='home'?game.home_spread:-game.home_spread);
+    const opponent=game[pick.side==='home'?'away':'home'];
+    if(line>1&&opponent){
+      outcome='<strong class="wish-outcome">You want either of the following:</strong><ul class="wish-outcome">'+
+        '<li>'+esc(team+' wins')+'</li><li>'+esc(opponent+' wins by less than '+line+' points')+'</li></ul>';
+    }else{
+      const margin=line<0?Math.floor(-line)+1:null;
+      outcome='<strong class="wish-outcome">'+esc(team+' wins'+(margin?' by at least '+margin+' '+(margin===1?'point':'points'):''))+'</strong>';
+    }
   }
-  if(total) wishes.push('You want the combined score to be '+total.side+' '+game.total_line+'.');
-  return wishes.length?wishes.map(esc).join(' '):'No pick on this sheet yet.';
+  if(total&&game.total_line!=null){
+    outcome+='<div class="wish-total">'+(outcome?'<span class="wish-label">For the total</span>':'')+
+      '<strong class="wish-outcome">'+esc('Combined score goes '+total.side+' '+game.total_line)+'</strong></div>';
+  }
+  return '<div class="wish"><span class="wish-label">What you picked</span>'+
+    (outcome||'<p>No pick on this sheet yet.</p>')+'</div>';
 }
 
 const liveUpdateTime=new Intl.DateTimeFormat('en-US',{
@@ -1086,6 +1139,7 @@ function upcomingPage() {
   const select=state.sheet?'<label class="upcoming-sheet">Show picks for<select id="sheet">'+state.sheets.map(sheet=>
     '<option value="'+esc(sheet.id)+'" '+(sheet.id===state.sheet.id?'selected':'')+'>'+esc(sheet.name)+'</option>').join('')+'</select></label>':'';
   const groups={live:[],upcoming:[],awaiting:[]};
+  const bracket=bracketOutlook(state.games,state.picks);
   for(const game of games){
     const live=state.liveScores?.[game.id];
     const group=live?'live':game.kickoff>state.now?'upcoming':state.now-game.kickoff<6*3600000?'live':'awaiting';
@@ -1105,7 +1159,7 @@ function upcomingPage() {
       '<p class="upcoming-matchup">'+esc(title)+'</p><p class="muted">'+meta.map(esc).join(' · ')+'</p>'+
       (progress?'<p class="live-game-progress">'+progress+'</p>':
         group==='live'?'<p class="muted">Scheduled kickoff has passed. Live details unavailable.</p>':'')+
-      (state.user?'<p class="wish">'+desiredOutcome(game)+'</p>':'')+'</article>');
+      (state.user?desiredOutcome(game,bracket):'')+'</article>');
   }
   const section=(name,cards,empty='')=>cards.length||empty?'<section class="upcoming-group"><h2>'+name+'</h2>'+
     (cards.join('')||'<p class="muted">'+empty+'</p>')+'</section>':'';
