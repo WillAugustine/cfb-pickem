@@ -1,4 +1,4 @@
-import {bracketOutlook,leagueOutlook} from './outlook.js';
+import {bracketOutlook,leagueOutlook,rivalPickDifferences} from './outlook.js';
 const main = document.querySelector('#main');
 const status = document.querySelector('#status');
 const pickStatus = document.querySelector('#pick-save-status');
@@ -202,7 +202,10 @@ function board(preview=false) {
   const entries=preview?state.ranks.slice(0,5):state.ranks;
   const select=!preview&&state.user;
   const ownIds=new Set(state.sheets.map(sheet=>sheet.id));
-  const rows = entries.map(entry => {
+  const rows = entries.map((entry,index) => {
+    const neighbors=select&&ownIds.has(entry.id)?entries.slice(Math.max(0,index-2),index+3).filter(other=>other.id!==entry.id):[];
+    const nearby=neighbors.length?'<a class="standings-compare-link" href="'+esc(comparisonLink([entry,...neighbors]))+
+      '">Compare upcoming picks nearby</a>':'';
     const eligibility=entry.eligible?'Pot rank #'+entry.potRank:entry.forFun?'Just for fun · Ineligible':'Unpaid · Ineligible';
     const against=select&&ownIds.size&&!ownIds.has(entry.id)?
       '<a class="standings-compare-link" href="/sheets/compare?from=standings&amp;against='+encodeURIComponent(entry.id)+'">'+
@@ -212,7 +215,7 @@ function board(preview=false) {
         esc(entry.id)+'" aria-label="Select '+esc(entry.name+' by '+entry.owner)+' for comparison"><span class="standing-mobile-label" aria-hidden="true">Compare</span></label></td>':'')+
       '<td role="cell" class="standing-rank"><span class="standing-mobile-label" aria-hidden="true">Rank</span>'+entry.rank+'</td>'+
       '<td role="cell" class="standing-sheet"><span class="standing-name">'+esc(entry.name)+'</span>'+
-      '<small class="standing-status">'+esc(entry.owner)+' · '+eligibility+'</small>'+against+'</td>'+
+      '<small class="standing-status">'+esc(entry.owner)+' · '+eligibility+'</small>'+against+nearby+'</td>'+
       '<td role="cell" class="digits standing-points"><span class="standing-mobile-label" aria-hidden="true">Points</span>'+entry.points+'</td>'+
       '<td role="cell" class="digits standing-remaining"><span class="standing-mobile-label" aria-hidden="true">Points left</span>'+entry.remaining+'</td></tr>';
   }).join('');
@@ -233,6 +236,12 @@ function board(preview=false) {
     (preview&&state.user?'<a class="home-standings-link" href="/standings">Full standings</a>':'')+'</section>';
 }
 
+function comparisonLink(entries){
+  const params=new URLSearchParams({from:'standings',upcoming:'1',differences:'1'});
+  for(const entry of entries)params.append('sheet',entry.id);
+  return '/sheets/compare?'+params;
+}
+
 async function loadComparison(){
   const params=new URLSearchParams(location.search);
   const target=params.get('against');
@@ -248,7 +257,7 @@ async function loadComparison(){
   state.comparison=await response.json();
 }
 
-function winForecast(sheet,result){
+function winForecast(sheet,result,entries){
   if(!result)return '<p class="muted">This sheet isn’t in the paid pot standings.</p>';
   const {impossible,clinched,tied,estimate,requirements,example,leader,exact,scoreRanges}=result;
   const percent=impossible?'0%':clinched?'100%':estimate<.01?'<1%':estimate>.99?'>99%':Math.round(estimate*100)+'%';
@@ -278,14 +287,56 @@ function winForecast(sheet,result){
           String(example.total.from):example.total.from+'-'+example.total.to)+' points.</p>':'')+'</details>';
     }
   }
+  const own=entries.find(entry=>entry.id===sheet.id);
+  if(own&&!clinched&&!impossible)detail+=rivalOutlook(own,entries,example);
   return '<div class="win-forecast"><p><strong>'+esc(percent)+'</strong> estimated win chance</p>'+detail+'</div>';
+}
+
+function rivalOutlook(own,entries,example){
+  const rivals=entries.filter(entry=>entry.id!==own.id&&entry.points>=own.points);
+  if(!rivals.length)return '';
+  const totalIsPending=state.games.some(game=>game.championship&&(game.away_score==null||game.home_score==null));
+  const cards=rivals.map(rival=>{
+    const gap=rival.points-own.points;
+    const differences=rivalPickDifferences(state.games,state.slots,own,rival,example);
+    const swing=differences.reduce((sum,game)=>sum+(game.swing||0),0);
+    const guess=totalIsPending&&own.guess!==rival.guess?'<p>Championship total guesses: yours '+esc(own.guess??'unset')+
+      ', theirs '+esc(rival.guess??'unset')+'.</p>':'';
+    const picks=differences.length?'<ul>'+differences.map(game=>'<li><strong>'+esc(game.game)+'</strong><small>'+
+      esc('You: '+game.yours+' · '+rival.name+': '+game.theirs)+'</small>'+
+      (game.swing?'<small>'+esc('In one winning scenario: '+(game.swing>0?'+'+game.swing:game.swing)+' pts relative to '+rival.name)+'</small>':'')+'</li>').join('')+'</ul>':
+      '<p>No differences in remaining game picks.</p>';
+    return '<details><summary>'+esc(rival.name)+(gap?' · '+gap+' ahead':' · Tied on points')+'</summary>'+
+      '<p>Outscore this sheet by at least '+(gap+1)+' '+(gap?'points':'point')+' to pass it on points.</p>'+
+      (example&&swing>0?'<p>One winning path gains '+swing+' '+(swing===1?'point':'points')+' on this sheet.</p>':'')+
+      picks+guess+'<p><a href="'+esc(comparisonLink([own,rival]))+'">Compare picks side by side</a></p></details>';
+  }).join('');
+  return '<h4>Differences vs. sheets ahead or tied</h4>'+cards;
+}
+
+function pickBreakdownRows(markets,sort){
+  const percentage=market=>market.correct/market.picks;
+  const ordering={
+    highest:(a,b)=>percentage(b)-percentage(a),
+    lowest:(a,b)=>percentage(a)-percentage(b),
+    newest:(a,b)=>b.kickoff-a.kickoff,
+    oldest:(a,b)=>a.kickoff-b.kickoff,
+    most:(a,b)=>b.picks-a.picks
+  };
+  return markets.slice().sort((a,b)=>(ordering[sort]||ordering.highest)(a,b)||a.id.localeCompare(b.id)).map(market=>
+    '<li>'+statPickResult(market)+'</li>').join('');
+}
+
+function statPickResult(market){
+  return '<strong>'+esc(market.name)+'</strong><small>'+esc(market.detail)+'</small>'+
+    '<span>'+market.correct+' of '+market.picks+' correct · '+Math.round(100*market.correct/market.picks)+'%</span>';
 }
 
 function standingsStatisticsPanel(){
   if(!state.standingsReleased)return panel('League statistics','<p>'+standingsReleaseNote()+'</p>');
   const stats=state.statistics;
   if(!stats)return panel('League statistics','<p>Could not load statistics. <a href="/standings?view=statistics">Try again</a>.</p>');
-  const {finished,scheduled,sheets,markets,leaders,champions,personal,forecast}=stats;
+  const {finished,scheduled,sheets,markets,leaders,champions,personal,forecast,biggestLoser}=stats;
   const outlook=leagueOutlook(state.games,forecast);
   const share=(correct,total)=>Math.round(100*correct/total)+'%';
   const correct=markets.reduce((sum,market)=>sum+market.correct,0);
@@ -295,15 +346,16 @@ function standingsStatisticsPanel(){
   const counts='<div class="stats-summary">'+[
     [finished+' / '+scheduled,'Games final'],[sheets,'Sheets with picks'],[graded?share(correct,graded):'—','Pick accuracy']
   ].map(([value,label])=>'<div><strong>'+esc(value)+'</strong><span>'+label+'</span></div>').join('')+'</div>';
-  const pickResult=market=>'<strong>'+esc(market.name)+'</strong><small>'+esc(market.detail)+'</small>'+
-    '<span>'+market.correct+' of '+market.picks+' correct · '+share(market.correct,market.picks)+'</span>';
   const card=(name,markup)=>'<section class="panel stats-card"><h2>'+name+'</h2>'+markup+'</section>';
   const highlights='<div class="stats-highlights">'+
-    card('Biggest upset',upset?pickResult(upset):'<p>No outright winner has been picked by fewer than half of the sheets that made a pick.</p>')+
-    card('Unanimous picks',consensus.length?'<ul>'+consensus.map(market=>'<li>'+pickResult(market)+'</li>').join('')+'</ul>':
+    card('Biggest upset',upset?statPickResult(upset):'<p>No outright winner has been picked by fewer than half of the sheets that made a pick.</p>')+
+    card('Unanimous picks',consensus.length?'<ul>'+consensus.map(market=>'<li>'+statPickResult(market)+'</li>').join('')+'</ul>':
       '<p>No unanimous correct picks yet.</p>')+
     card('Scoring leaders',leaders.length?'<ul>'+leaders.map(entry=>'<li><strong>'+esc(entry.name)+'</strong><span>'+entry.points+' points</span></li>').join('')+'</ul>':
-      '<p>No sheets have scored yet.</p>')+'</div>';
+      '<p>No sheets have scored yet.</p>')+
+    card('Biggest loser',biggestLoser?'<p><strong>'+esc(biggestLoser.names.join(', '))+'</strong>'+
+      biggestLoser.count+' incorrect '+(biggestLoser.count===1?'pick':'picks')+' this season.</p>':
+      '<p>No incorrect picks so far.</p>')+'</div>';
   const championTotal=champions.reduce((sum,entry)=>sum+entry.count,0);
   const championSection=champions.length?card('Championship picks',
     '<ul>'+champions.map(entry=>'<li><strong>'+esc(entry.team)+'</strong><small>'+esc(entry.status)+'</small><span>'+
@@ -318,11 +370,14 @@ function standingsStatisticsPanel(){
       '<li><strong>'+esc(pick.choice)+'</strong><small>'+esc(pick.name)+' · '+esc(pick.detail)+'</small></li>').join('')+'</ul>':
       '<p class="muted">This sheet hasn’t been the only one to get a pick right yet.</p>';
     return '<article class="panel stats-card stats-sheet"><h3>'+esc(sheet.name)+'</h3><p>'+esc(comparison)+'</p>'+
-      '<p>'+sheet.points+' points · '+sheet.remaining+' points left</p><p>'+esc(accuracyText)+'</p>'+winForecast(sheet,outlook.get(sheet.id))+unique+'</article>';
+      '<p>'+sheet.points+' points · '+sheet.remaining+' points left</p><p>'+esc(accuracyText)+'</p>'+winForecast(sheet,outlook.get(sheet.id),forecast)+unique+'</article>';
   }).join('');
   const personalSection='<section class="stats-personal"><h2>Your statistics</h2>'+
     (personalCards?'<div class="stats-breakdowns">'+personalCards+'</div>':'<p class="muted">You don’t have any pick sheets.</p>')+'</section>';
-  const breakdown=card('Pick breakdown',markets.length?'<ul>'+markets.map(market=>'<li>'+pickResult(market)+'</li>').join('')+'</ul>':
+  const breakdown=card('Pick breakdown',markets.length?'<label>Sort picks <select data-breakdown-sort>'+
+    '<option value="highest">Highest correct percentage</option><option value="lowest">Lowest correct percentage</option>'+
+    '<option value="newest">Newest games</option><option value="oldest">Oldest games</option>'+
+    '<option value="most">Most picks</option></select></label><ul data-breakdown-list>'+pickBreakdownRows(markets,'highest')+'</ul>':
     '<p>Pick results will appear as games go final.</p>');
   return counts+personalSection+highlights+'<div class="stats-breakdowns">'+breakdown+championSection+'</div>'+
     '<p class="muted stats-note">Accuracy uses settled picks and excludes pushes. Win chances estimate an outright pot win after the championship tiebreaker, using possible results and submitted picks without betting odds.</p>';
@@ -342,16 +397,16 @@ function standingsPage(){
     !grid.length?panel('Picks grid','<p>No sheets are available to compare yet.</p>'):comparisonTable(grid,ranks));
 }
 
-function comparisonTable(entries,ranks=null){
+function comparisonTable(entries,ranks=null,params=new URLSearchParams()){
   const grid=ranks!==null;
   if(!state.games.length)return panel('Pick comparison','<p>Pick comparison will be available once games are scheduled.</p>');
   const picks=entries.map(entry=>new Map(entry.picks.map(pick=>[pick.game,pick])));
   const totals=entries.map(entry=>new Map(entry.totals.map(pick=>[pick.game,pick])));
   const outcomes={correct:['✓','Correct'],incorrect:['×','Incorrect'],push:['–','Push'],eliminated:['⊘','Eliminated']};
   const groups=new Map(sections.map(section=>[section,[]]));
-  const gameRow=(label,detail,values,result=[])=>{
+  const gameRow=(label,detail,values,result=[],final=false)=>{
     const same=values.every(value=>value===values[0]);
-    return '<tr data-comparison-row'+(same?' data-same':'')+'><th scope="row">'+esc(label)+
+    return '<tr data-comparison-row'+(same?' data-same':'')+(final?' data-final':'')+'><th scope="row">'+esc(label)+
       (detail?'<small>'+esc(detail)+'</small>':'')+'</th>'+values.map((value,index)=>{
         const outcome=grid&&Object.hasOwn(outcomes,result[index])?result[index]:null;
         return '<td'+(outcome?' class="grid-pick-'+outcome+'"':'')+'>'+
@@ -373,13 +428,14 @@ function comparisonTable(entries,ranks=null){
       const spread=pick.side==='home'?game.home_spread:-game.home_spread;
       return team+(spread?' '+(spread>0?'+':'−')+Math.abs(spread):' (pick’em)');
     });
-    groups.get(game.section).push(gameRow(game.bowl,score,values,picks.map(sheet=>sheet.get(game.id)?.outcome)));
+    groups.get(game.section).push(gameRow(game.bowl,score,values,picks.map(sheet=>sheet.get(game.id)?.outcome),Boolean(game.winner)));
     if(game.total_line!=null)groups.get(game.section).push(gameRow('Over/Under',game.total_line+' total points',
       totals.map(sheet=>({over:'Over',under:'Under'})[sheet.get(game.id)?.side]||null),
-      totals.map(sheet=>sheet.get(game.id)?.outcome)));
+      totals.map(sheet=>sheet.get(game.id)?.outcome),Boolean(game.winner)));
   }
-  if(state.games.some(game=>game.championship))groups.get(playoffSection).push(gameRow('Championship tiebreaker','Combined points',
-    entries.map(entry=>entry.guess==null?null:String(entry.guess))));
+  const championship=state.games.find(game=>game.championship);
+  if(championship)groups.get(playoffSection).push(gameRow('Championship tiebreaker','Combined points',
+    entries.map(entry=>entry.guess==null?null:String(entry.guess)),[],Boolean(championship.winner)));
   const sectionsWithRows=[...groups].filter(([,rows])=>rows.length);
   const filters=grid?'<label>Section <select data-grid-section><option value="">All sections</option>'+
     sectionsWithRows.map(([label])=>'<option>'+esc(label)+'</option>').join('')+'</select></label>':'';
@@ -388,8 +444,9 @@ function comparisonTable(entries,ranks=null){
       '<li class="grid-pick-'+outcome+'">'+mark+' '+label+'</li>').join('')+'<li>Unmarked picks are pending.</li></ul>':'';
   return '<section class="panel comparison-results'+(grid?' standings-grid-panel':'')+'"><div class="row"><h2>'+
     (grid?'Picks grid':'Pick comparison')+'</h2><div class="grid-filters">'+filters+
-    '<label class="check-label"><input type="checkbox" data-compare-differences> Only differences</label></div></div>'+legend+
-    '<p data-no-differences role="status" hidden>No differing picks in this view.</p>'+
+    '<label class="check-label"><input type="checkbox" data-compare-differences'+(params.has('differences')?' checked':'')+'> Only differences</label>'+
+    '<label class="check-label"><input type="checkbox" data-compare-upcoming'+(params.has('upcoming')?' checked':'')+'> Remaining games only</label></div></div>'+legend+
+    '<p data-no-differences role="status" hidden>No picks match these filters.</p>'+
     '<div class="comparison-scroll" tabindex="0" role="region" aria-label="Side-by-side pick comparison"'+
     (grid?' aria-describedby="grid-scroll-help"':'')+'><table class="comparison-table"><thead>'+
     '<tr><th scope="col">Game or pick</th>'+entries.map(entry=>{
@@ -405,7 +462,8 @@ function comparisonPage(){
   const {sheets,entries,released,unavailable}=state.comparison;
   const params=new URLSearchParams(location.search);
   const fromStandings=params.get('from')==='standings';
-  const from=fromStandings?'<input type="hidden" name="from" value="standings">':'';
+  const from=(fromStandings?'<input type="hidden" name="from" value="standings">':'')+
+    ['upcoming','differences'].filter(name=>params.has(name)).map(name=>'<input type="hidden" name="'+name+'" value="1">').join('');
   const back=fromStandings?'<a href="/standings">Back to standings</a>':'<a href="/sheets">Back to my sheets</a>';
   const against=sheets.find(sheet=>sheet.id===params.get('against')&&!sheet.is_mine);
   const needsOwn=against&&state.sheets.length>1&&!entries.some(entry=>entry.is_mine);
@@ -421,10 +479,11 @@ function comparisonPage(){
       (entries.some(entry=>entry.id===sheet.id)?'checked':'')+'><span><strong>'+esc(sheet.name)+'</strong><small>'+
       esc(sheet.is_mine?'Your sheet':sheet.owner)+'</small></span></label>').join('')+'</fieldset>'+
     '<p data-compare-validation role="alert" hidden></p><button type="submit">Compare selected sheets</button></form>';
-  return back+heading('Compare sheets')+panel('Select sheets',
-    (released?'':'<p>'+standingsReleaseNote()+'</p>')+
-    (unavailable?'<p role="status">Some selected sheets are unavailable.</p>':'')+select)+
-    (entries.length>1?comparisonTable(entries):'');
+  const comparisons=entries.length>1?comparisonTable(entries,null,params):'';
+  const picker=panel('Select sheets',(released?'':'<p>'+standingsReleaseNote()+'</p>')+
+    (unavailable?'<p role="status">Some selected sheets are unavailable.</p>':'')+select);
+  return back+heading('Compare sheets')+(comparisons&&params.has('upcoming')?
+    comparisons+'<details class="gap"><summary>Change selected sheets</summary>'+picker+'</details>':picker+comparisons);
 }
 
 function auth() {
@@ -624,7 +683,7 @@ function emailUpdatePanel(){
 
 const emailHeadings=['Finals so far','New finals','Some stats for nerds like myself','What’s next'];
 const emailLabels=['Leading the pot','Leading the standings','Final pot standings','Final standings',
-  'Safest pick','Toughest pick','Most points since the last update','Most points since the start','Next game'];
+  'Safest pick','Toughest pick','Biggest loser','Most points since the last update','Most points since the start','Next game'];
 const emailHyphens=value=>value.replace(/[\u2010-\u2015\u2212]/g,'-');
 
 function emailUpdateText(data){
@@ -661,6 +720,8 @@ function emailUpdateText(data){
         highlights.push('Toughest pick: '+stat(data.upset));
       if(data.topRecent.length)highlights.push((data.lastSent?'Most points since the last update: ':'Most points since the start: ')+
         names(data.topRecent)+' earned '+data.best+' points.');
+      if(data.biggestLoser)highlights.push('Biggest loser: '+names(data.biggestLoser.names)+' - '+data.biggestLoser.count+
+        ' incorrect '+(data.biggestLoser.count===1?'pick':'picks')+' '+(data.lastSent?'since the last update.':'so far.'));
       if(highlights.length)body.push('Some stats for nerds like myself',...highlights);
     }else if(data.lastSent)body.push('No new finals have been recorded since the last update.');
   }
@@ -1217,7 +1278,10 @@ function render() {
   else if (path==='/admin'||path==='/admin/bracket'||path==='/admin/participants') main.innerHTML=admin();
   else if (path==='/upcoming') main.innerHTML=upcomingPage();
   else if (path==='/standings') main.innerHTML=standingsPage();
-  else if(comparisonRoute)main.innerHTML=comparisonPage();
+  else if(comparisonRoute){
+    main.innerHTML=comparisonPage();
+    applyComparisonFilters();
+  }
   else {
     const bracketScroll=main.querySelector('.bracket-scroll')?.scrollLeft||0;
     const sheetScroll=main.querySelector('.sheet-card-list')?.scrollLeft||0;
@@ -1453,20 +1517,31 @@ document.addEventListener('submit',event=>{
   if(op==='sheet-payment'||op==='sheet-rename')data.sheet=state.sheet?.id;
   mutate(form.dataset.op,data);
 });
-document.addEventListener('change',event=>{
-  if(event.target.matches('[data-compare-differences], [data-grid-section]')){
-    const showingDifferences=main.querySelector('[data-compare-differences]').checked;
-    const section=main.querySelector('[data-grid-section]')?.value;
-    const table=main.querySelector('.comparison-table');
-    let visible=false;
-    for(const body of table.tBodies){
-      const filtered=Boolean(section&&body.dataset.pickSection!==section);
-      body.hidden=filtered||showingDifferences&&!body.querySelector('[data-comparison-row]:not([data-same])');
-      body.querySelectorAll('[data-same]').forEach(row=>row.hidden=showingDifferences);
-      visible ||= !body.hidden;
+function applyComparisonFilters(){
+  const table=main.querySelector('.comparison-table');
+  if(!table)return;
+  const differences=main.querySelector('[data-compare-differences]').checked;
+  const upcoming=main.querySelector('[data-compare-upcoming]').checked;
+  const section=main.querySelector('[data-grid-section]')?.value;
+  let visible=false;
+  for(const body of table.tBodies){
+    const filtered=Boolean(section&&body.dataset.pickSection!==section);
+    let visibleRows=false;
+    for(const row of body.querySelectorAll('[data-comparison-row]')){
+      row.hidden=(differences&&row.hasAttribute('data-same'))||(upcoming&&row.hasAttribute('data-final'));
+      visibleRows||=!row.hidden;
     }
-    main.querySelector('[data-no-differences]').hidden=visible;
+    body.hidden=filtered||!visibleRows;
+    visible||=!body.hidden;
   }
+  main.querySelector('[data-no-differences]').hidden=visible;
+}
+
+document.addEventListener('change',event=>{
+  if(event.target.matches('[data-compare-differences], [data-compare-upcoming], [data-grid-section]'))
+    applyComparisonFilters();
+  if(event.target.matches('[data-breakdown-sort]'))
+    main.querySelector('[data-breakdown-list]').innerHTML=pickBreakdownRows(state.statistics.markets,event.target.value);
   if(event.target.id==='print-sheet-select'&&event.target.value)
     location.assign('/sheets/print?sheet='+encodeURIComponent(event.target.value));
   if(event.target.name==='paymentMethod')syncPayment(event.target.form);

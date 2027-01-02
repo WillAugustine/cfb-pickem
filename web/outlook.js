@@ -81,6 +81,40 @@ export function bowlOptions(game){
   })));
 }
 
+function pickScores(pick,option,bracket){
+  if(!pick)return 0;
+  if(pick.kind==='total')return option.total===pick.side?1:0;
+  return (bracket&&pick.team?option.team===pick.team:option.side===pick.side)?2:0;
+}
+
+export function rivalPickDifferences(games,slots,own,rival,example){
+  const market=pick=>pick.game+':'+pick.kind;
+  const ownPicks=new Map(own.picks.map(pick=>[market(pick),pick]));
+  const rivalPicks=new Map(rival.picks.map(pick=>[market(pick),pick]));
+  const outcomes=new Map((example?.path||[]).map(item=>[item.game.id,item.option]));
+  const label=(game,pick,bracket)=>{
+    if(!pick)return 'No pick';
+    if(pick.kind==='total')return (pick.side==='over'?'Over ':'Under ')+game.total_line;
+    const team=pick.team||slots[game.id]?.[pick.side]?.actual||game[pick.side]||
+      (pick.side==='away'?'Away slot':'Home slot');
+    if(bracket||game.home_spread==null)return team;
+    const spread=pick.side==='home'?game.home_spread:-game.home_spread;
+    return spread?team+' '+(spread>0?'+'+spread:spread):team+' to win';
+  };
+  return games.filter(game=>!game.winner).flatMap(game=>{
+    const bracket=game.section===playoffSection;
+    return ['team','total'].flatMap(kind=>{
+      const id=game.id+':'+kind;
+      const a=ownPicks.get(id),b=rivalPicks.get(id);
+      const yours=label(game,a,bracket),theirs=label(game,b,bracket);
+      if(yours===theirs)return [];
+      const option=outcomes.get(game.id);
+      return [{game:game.bowl+(kind==='total'?' · Total':''),yours,theirs,
+        swing:option?pickScores(a,option,bracket)-pickScores(b,option,bracket):null}];
+    });
+  });
+}
+
 function championshipTotals(game,entries){
   if(!game)return [{score:null,from:null,to:null,weight:1}];
   if(game.away_score!=null&&game.home_score!=null){
@@ -167,9 +201,7 @@ export function leagueOutlook(games,entries){
   }
   function apply(step,option,sign){
     for(const pick of step.picks){
-      const correct=pick.kind==='total'?option.total===pick.side:
-        step.bracket&&pick.team?option.team===pick.team:option.side===pick.side;
-      if(correct)points[pick.index]+=sign*(pick.kind==='total'?1:2);
+      points[pick.index]+=sign*pickScores(pick,option,step.bracket);
     }
   }
   function optionsFor(step){
@@ -178,7 +210,7 @@ export function leagueOutlook(games,entries){
   function choose(step,option){
     if(step.bracket)winners.set(step.game.id,option.team);
     if(!step.game.winner||step.options){
-      const item={game:step.game,label:option.label};
+      const item={game:step.game,label:option.label,option};
       path.push(item);
       if(exact){
         const seen=all.get(step.game.id)||new Set();
