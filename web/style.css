@@ -596,3 +596,11 @@ footer { margin-top: 2.5rem; border-top: 1px solid var(--rule); padding: 1.2rem 
 .win-forecast { border-top:1px solid var(--rule); border-bottom:1px solid var(--rule); margin:.75rem 0; padding:.6rem 0 }
 .win-forecast > p:first-child strong { display:inline; font-size:1.2rem; color:var(--pine) }
 .win-forecast details { margin:.5rem 0 0 }
+
+.stats-highlights { grid-template-columns:repeat(2,minmax(0,1fr)) }
+.stats-card [data-breakdown-sort] { margin-bottom:.65rem }
+.standing-sheet .standings-compare-link { display:block; width:fit-content }
+.win-forecast details small { overflow-wrap:anywhere }
+@media (max-width:650px) {
+  .stats-highlights { grid-template-columns:1fr }
+}

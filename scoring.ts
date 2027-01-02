@@ -72,9 +72,9 @@ function pickIsPush(game:Game,total:boolean){
     game.home_spread!==null&&home-away+game.home_spread===0);
 }
 
-function leaguePickHighlights(games:(Game&{bowl:string})[],rows:any[],slots:ReturnType<typeof bracketSlots>){
+function leaguePickHighlights(games:(Game&{bowl:string,kickoff:number})[],rows:any[],slots:ReturnType<typeof bracketSlots>){
   const byId=new Map(games.filter(game=>game.winner).map(game=>[game.id,game]));
-  const markets=new Map<string,{id:string,name:string,detail:string,kind:string,correct:number,picks:number,
+  const markets=new Map<string,{id:string,name:string,detail:string,kind:string,kickoff:number,correct:number,picks:number,
     firstCorrect?:{sheet:string,choice:string}}>();
   const pointsBySheet=new Map<string,number>();
   const gradedBySheet=new Map<string,{correct:number,total:number}>();
@@ -94,7 +94,7 @@ function leaguePickHighlights(games:(Game&{bowl:string})[],rows:any[],slots:Retu
       const result=game.away_score!==null&&game.home_score!==null?
         away+' '+game.away_score+' – '+home+' '+game.home_score:away+' vs. '+home;
       const detail=kind==='total'?result+' · Line '+game.total_line:result;
-      market={id,name:game.bowl+' '+kind,detail,kind,correct:0,picks:0};
+      market={id,name:game.bowl+' '+kind,detail,kind,kickoff:game.kickoff,correct:0,picks:0};
       markets.set(id,market);
     }
     market.picks++;
@@ -113,6 +113,15 @@ function leaguePickHighlights(games:(Game&{bowl:string})[],rows:any[],slots:Retu
   }
   const orderedMarkets=[...markets.values()].sort((a,b)=>b.correct/b.picks-a.correct/a.picks);
   return {orderedMarkets,pointsBySheet,gradedBySheet};
+}
+
+function biggestLosers(ranks:ReturnType<typeof rankSheets>,gradedBySheet:Map<string,{correct:number,total:number}>){
+  const misses=(id:string)=>{
+    const accuracy=gradedBySheet.get(id);
+    return accuracy?accuracy.total-accuracy.correct:0;
+  };
+  const count=Math.max(0,...ranks.map(entry=>misses(entry.id)));
+  return count?{count,names:ranks.filter(entry=>misses(entry.id)===count).map(entry=>entry.name)}:null;
 }
 
 function rankSheets(games: Game[], rows: any[], slots: ReturnType<typeof bracketSlots>) {

@@ -101,8 +101,8 @@ export default {
       if(pick.game!==championship.id||pick.kind!=='team'||!pick.team)continue;
       champions.set(pick.team,(champions.get(pick.team)||0)+1);
     }
-    const forecast=new Map(ranks.filter(entry=>entry.eligible).map(({id,points,remaining,eligible})=>
-      [id,{id,points,remaining,eligible,guess:null as number|null,picks:[] as
+    const forecast=new Map(ranks.filter(entry=>entry.eligible).map(({id,name,points,remaining,eligible})=>
+      [id,{id,name,points,remaining,eligible,guess:null as number|null,picks:[] as
         {game:string,side:string,kind:string,team:string|null}[]}]));
     for(const pick of picks.results){
       const entry=forecast.get(pick.sheet);
@@ -112,7 +112,7 @@ export default {
     }
     return json({
       finished:games.filter(game=>game.winner).length,scheduled:games.length,
-      sheets:ranks.length,markets,personal,forecast:[...forecast.values()],
+      sheets:ranks.length,markets,personal,forecast:[...forecast.values()],biggestLoser:biggestLosers(ranks,gradedBySheet),
       leaders:ranked?.points?ranks.filter(entry=>entry.rank===ranked.rank).map(entry=>({name:entry.name,points:entry.points})):[],
       champions:[...champions].map(([team,count])=>({team,count,
         status:championship.winner?(slots.get(championship.id)![championship.winner as 'away'|'home'].actual===team?'Champion':'Eliminated'):
@@ -147,7 +147,7 @@ export default {
     const eligible=ranks.filter(entry=>entry.eligible);
     const leaderboard=eligible.length?eligible:ranks;
     const leaders=leaderboard.filter(entry=>entry.rank===leaderboard[0]?.rank);
-    const {orderedMarkets,pointsBySheet}=leaguePickHighlights(changed,rows,slots);
+    const {orderedMarkets,pointsBySheet,gradedBySheet}=leaguePickHighlights(changed,rows,slots);
     const emailMarket=(market:typeof orderedMarkets[number]|undefined)=>
       market&&{name:market.name,detail:market.detail,correct:market.correct,picks:market.picks};
     const best=Math.max(0,...pointsBySheet.values());
@@ -165,7 +165,7 @@ export default {
       changed:changed.map(game=>({name:game.bowl,away:slots.get(game.id)?.away.actual,home:slots.get(game.id)?.home.actual,
         awayScore:game.away_score,homeScore:game.home_score,winner:game.winner})),
       safest:emailMarket(orderedMarkets[0]),upset:orderedMarkets.length>1?emailMarket(orderedMarkets.at(-1)):null,
-      topRecent,best,next:next?{name:next.bowl,kickoff:next.kickoff}:null});
+      topRecent,best,biggestLoser:biggestLosers(ranks,gradedBySheet),next:next?{name:next.bowl,kickoff:next.kickoff}:null});
   }
   if(path==='/api/bracket-team'&&request.method==='GET'){
     if(!user)fail('Sign in to view team stats.',401);
