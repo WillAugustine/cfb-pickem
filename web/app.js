@@ -588,6 +588,18 @@ function draftForm(game={}, bracket=false) {
     '<div class="team-fields-grid">'+teamCard('away',game,bracket,scoringLocked)+teamCard('home',game,bracket,scoringLocked)+'</div>'+
     (editing?'<div class="tools"><button type="submit">Save changes</button></div><p data-edit-status role="alert"></p>':'')+'</div></form>';
 }
+function rescheduleForm(game){
+  const kickoff=easternKickoff(game.kickoff);
+  return '<details><summary>Reschedule kickoff</summary><form data-op="reschedule-game">'+gameId(game)+
+    '<input type="hidden" name="expectedKickoff" value="'+game.kickoff+'">'+
+    '<div class="form-row"><label>New date<input type="date" name="gameDate" value="'+kickoff.date+'" required></label>'+
+    '<label>New kickoff<input type="time" name="gameTime" value="'+kickoff.time+'" required></label>'+
+    '<label>Time zone<select name="timeZone"><option value="America/New_York">Eastern (ET)</option>'+
+    '<option value="America/Chicago">Central (CT)</option><option value="America/Denver">Mountain (MT)</option>'+
+    '<option value="America/Los_Angeles">Pacific (PT)</option></select></label></div>'+
+    '<button type="submit">Save kickoff</button></form></details>';
+}
+
 function lineupGame(game,bracket){
   const slots=state.slots[game.id];
   const teams=['away','home'].map(side=>slots[side].actual||
@@ -603,7 +615,8 @@ function lineupGame(game,bracket){
     esc(teams)+'</strong></div><span class="tag">'+status+'</span></div><p>'+
     esc(localDateTime.format(game.kickoff))+'</p>'+(meta.length?'<small>'+meta.map(esc).join(' · ')+'</small>':'')+
     '<details><summary>Edit game</summary>'+draftForm(game,bracket)+
-    '</details><button type="button" class="secondary remove-lineup" data-remove-game="'+esc(game.id)+'">Remove game</button></article>';
+    '</details>'+(game.winner?'':rescheduleForm(game))+
+    '<button type="button" class="secondary remove-lineup" data-remove-game="'+esc(game.id)+'">Remove game</button></article>';
 }
 function bowlLineup(games){
   const categories=[...sections.slice(0,3),...new Set(games.map(game=>game.section).filter(section=>!sections.includes(section)))];
@@ -1202,7 +1215,7 @@ function upcomingPage() {
   const groups={live:[],upcoming:[],awaiting:[]};
   const bracket=bracketOutlook(state.games,state.picks);
   for(const game of games){
-    const live=state.liveScores?.[game.id];
+    const live=game.kickoff<=state.now?state.liveScores?.[game.id]:null;
     const group=live?'live':game.kickoff>state.now?'upcoming':state.now-game.kickoff<6*3600000?'live':'awaiting';
     const slots=state.slots[game.id];
     const away=slots.away.actual||game.away||'TBD';
@@ -1219,12 +1232,12 @@ function upcomingPage() {
     groups[group].push('<article class="panel upcoming-card"><h3>'+esc(game.bowl)+'</h3>'+
       '<p class="upcoming-matchup">'+esc(title)+'</p><p class="muted">'+meta.map(esc).join(' · ')+'</p>'+
       (progress?'<p class="live-game-progress">'+progress+'</p>':
-        group==='live'?'<p class="muted">Scheduled kickoff has passed. Live details unavailable.</p>':'')+
+        group==='live'?'<p class="muted">Scheduled kickoff has passed. Live status is unconfirmed.</p>':'')+
       (state.user?desiredOutcome(game,bracket):'')+'</article>');
   }
   const section=(name,cards,empty='')=>cards.length||empty?'<section class="upcoming-group"><h2>'+name+'</h2>'+
     (cards.join('')||'<p class="muted">'+empty+'</p>')+'</section>':'';
-  return heading('Upcoming games')+'<p class="muted live-score-note">We check for updates every 3 minutes during games. Scores, clock and possession may be delayed or unavailable.</p>'+
+  return heading('Upcoming games')+'<p class="muted live-score-note">We check the schedule shortly before kickoff and start checking for final scores 3 hours after kickoff. Live status may be unavailable.</p>'+
     select+'<div id="game-status-sections">'+section('In progress',groups.live,'No games in progress.')+
     section('Upcoming',groups.upcoming,'No upcoming games.')+section('Awaiting final scores',groups.awaiting)+'</div>';
 }
@@ -1504,6 +1517,10 @@ document.addEventListener('submit',event=>{
       }
     }
     mutate(op,edited);
+    return;
+  }
+  if(op==='reschedule-game'){
+    mutate(op,{game:data.game,expectedKickoff:Number(data.expectedKickoff),kickoff:kickoffTimestamp(data)});
     return;
   }
   if(op==='result'){
