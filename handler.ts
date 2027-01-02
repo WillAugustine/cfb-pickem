@@ -637,6 +637,21 @@ export default {
     }catch{fail('The bracket could not be saved. Check for an existing championship and try again.',409)}
     return json({count:ordered.length});
   }
+  if(path==='/api/reschedule-game'){
+    const game=await query('SELECT * FROM games WHERE id=?',clean(b.game)).first();
+    if(!game)fail('Game not found.',404);
+    if(game.winner||game.kickoff!==b.expectedKickoff)fail('The saved schedule changed. Refresh before rescheduling.',409);
+    const kickoff=b.kickoff;
+    if(!Number.isSafeInteger(kickoff)||kickoff<=now||kickoff>8640000000000000||kickoff===game.kickoff)
+      fail('Enter a different future kickoff.');
+    const conflicts=await query(`SELECT 1 FROM games WHERE
+      ((id=? OR id=?) AND kickoff>=?) OR ((away_source=? OR home_source=?) AND kickoff<=?)`,
+      game.away_source,game.home_source,kickoff,game.id,game.id,kickoff).first();
+    if(conflicts)fail('Keep the kickoff between the earlier and later playoff games.');
+    const changes=await env.DB.batch(kickoffChange(query,game,kickoff,Date.now()));
+    if(!changes.at(-1)?.meta.changes)fail('The saved schedule changed. Refresh before rescheduling.',409);
+    return json({ok:true});
+  }
   if(path==='/api/game'||path==='/api/game-details'){
     const section=clean(b.section,60)||'Money Line';
     const awayFact=clean(b.awayFact,400),homeFact=clean(b.homeFact,400);
